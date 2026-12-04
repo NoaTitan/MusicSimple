@@ -11,6 +11,8 @@ extraResources:
     to: mpv
     filter:
       - '**/*'
+  - from: THIRD-PARTY-NOTICES.md
+    to: mpv/THIRD-PARTY-NOTICES.md
 win:
   icon: assets/icon.ico
   target:

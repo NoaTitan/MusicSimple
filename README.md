@@ -1,38 +1,90 @@
-# CloudMusicSimple
+# CloudMusic Simple
 
-在 Windows 浏览器中运行的 Vue 3 音乐播放器。可浏览每日推荐、收藏歌单和红心曲目，搜索歌曲并管理播放队列。
+一个在 Windows 上本地运行的第三方网易云音乐桌面播放器。可以浏览每日推荐、红心曲目和收藏歌单，搜索歌曲，管理播放队列，并自定义背景图。
 
-## 本地运行
+> 本项目仅用于个人学习与研究。
 
-使用 Node.js 22.18 或更高版本，在项目目录运行：
+## 功能
+
+- **浏览**：每日推荐、我喜欢的音乐、收藏的歌单、关键词搜索。每日推荐、红心曲目、歌单详情和每个关键词的搜索结果会在当前标签页内缓存 10 分钟，可手动刷新。
+- **播放**：点击列表里的任意一首，即把整份列表作为队列并从该曲开始播放；支持列表循环（默认）与随机播放，两种模式都会循环；可上一首、下一首、拖动进度。
+- **红心**：曲目行和播放栏都能喜欢或取消喜欢。
+- **队列**：队列面板可查看与切换曲目，点击面板外部关闭。
+- **界面**：液态玻璃材质；可上传自定义背景图（PNG、JPEG、WebP 或 GIF，8 MB 以内）并调节背景遮罩；文字颜色会根据背景自动在浅色与深色之间切换；可降低透明度、减少动效。
+- **账号**：用手机网易云音乐 App 扫码登录；登录凭证通过 Windows 当前用户加密（DPAPI）保存在本机，退出登录即删除。
+- **隐私**：本地服务只监听 `127.0.0.1` 并校验请求来源；除向网易云接口和封面图片地址发起请求外，不向任何第三方发送数据；应用不提供音源下载或导出功能。
+
+## 从源码运行
+
+需要 Node.js 22.18 或更高版本，以及一个网易云音乐账号。在项目目录执行：
 
 ```powershell
 npm ci
 npm run dev
 ```
 
-访问 [http://127.0.0.1:5173/](http://127.0.0.1:5173/)。开发、构建预览和本地 API 共用这个地址，以便浏览器保留视觉偏好。应用需要扫码连接网易云账号后才能读取音乐。
+然后打开 <http://127.0.0.1:5173/>。开发服务器和本地 API 共用这个地址。
 
-每日推荐、红心曲目、歌单详情和每个关键词的搜索结果在当前标签页内缓存 10 分钟。可以用曲目列表上的刷新按钮立即更新，退出登录时清空缓存。
+播放需要 [mpv](https://mpv.io/installation/)：把 Windows 版 `mpv.exe` 及其同包文件放进项目的 `.local/mpv/`，或让系统的 `PATH` 能找到 `mpv`。
 
-## 连接网易云音乐
-
-1. 在网页右上角打开「账号与设置」，点击「网易云扫码授权」。
-2. 用手机网易云音乐 App 扫描面板里的二维码并确认。二维码失效时点击「换一张二维码」。
-3. 如果当前开发机还没有 [mpv](https://mpv.io/installation/)，将 Windows 版的 `mpv.exe` 和同包文件放进项目的 `.local/mpv/`，或让系统的 `PATH` 能找到它。
-
-社区接口随本机 Node 服务运行。扫码登录后，凭证通过 Windows 的当前用户加密存储保存在本机。音频来自网易云为当前账号返回的原始音源，支持上游明确标出的试听范围。社区接口可用性取决于网易云服务的变化。
-
-## 检查与构建
+## 构建与打包
 
 ```powershell
-npm test
-npm run build
-npm run preview
+npm run check          # Vue 与 TypeScript 类型检查
+npm test               # 单元测试（node:test）
+npm run build          # 构建前端到 dist/
+npm run preview        # 用已构建的页面启动本地服务
+npm run build:desktop  # 构建前端与 Electron 主进程到 dist-electron/
+npm run package        # 打包便携版与安装版到 release/
 ```
 
-`npm run preview` 会同时启动已构建的 Vue 页面和本地 API。已有实例在运行时，直接打开它即可。要在开发和预览之间切换，先在启动它的终端按 Ctrl+C，再运行另一个命令。
+`npm run package` 需要 `.local/mpv/` 里放好 mpv（它会被打进安装包），并会下载 Electron 运行时与 NSIS 工具。
 
-## 界面素材
+## 项目结构
 
-首页主图 `public/images/coast.jpg` 由 ImageGen 生成，主题为晨雾海岸。
+```text
+src/        Vue 3 界面、路由、Pinia 状态、页面缓存与样式
+server/     只监听回环地址的本地 API：网易云社区接口适配、会话存储、mpv 控制、背景图存取
+shared/     前后端共用的 TypeScript 契约
+electron/   Electron 主进程：同源提供界面与 API，创建窗口
+tests/      node:test 单元测试
+public/     界面素材
+assets/     应用图标
+THIRD-PARTY-NOTICES.md  发布包内第三方二进制的许可与来源
+```
+
+## 第三方项目与许可
+
+本项目使用了以下开源项目。npm 依赖各自的许可文本随包保留在 `node_modules` 与发布包的 `app.asar` 中。
+
+### 运行时依赖
+
+| 项目 | 用途 | 许可证 |
+| --- | --- | --- |
+| [Vue 3](https://github.com/vuejs/core) | 界面框架 | MIT |
+| [Vue Router](https://github.com/vuejs/router) | 路由 | MIT |
+| [Pinia](https://github.com/vuejs/pinia) | 状态管理 | MIT |
+| [lucide-vue-next](https://github.com/lucide-icons/lucide) | 图标 | ISC |
+| [qrcode](https://github.com/soldair/node-qrcode) | 生成登录二维码 | MIT |
+| [@neteasecloudmusicapienhanced/api](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) | 网易云音乐社区接口 | MIT |
+| [mpv](https://mpv.io/) | 音频播放（IPC 管道） | GPL-2.0-or-later |
+| [Electron](https://github.com/electron/electron) | 桌面外壳（仅桌面版） | MIT |
+
+### 构建与打包工具
+
+| 项目 | 用途 | 许可证 |
+| --- | --- | --- |
+| [Vite](https://github.com/vitejs/vite)、[@vitejs/plugin-vue](https://github.com/vuejs/vite-plugin-vue) | 构建 | MIT |
+| [TypeScript](https://github.com/microsoft/TypeScript)、[vue-tsc](https://github.com/vuejs/language-tools) | 类型检查 | Apache-2.0、MIT |
+| [vite-plugin-electron](https://github.com/electron-vite/vite-plugin-electron) | 构建 Electron 主进程 | MIT |
+| [electron-builder](https://github.com/electron-userland/electron-builder) | 打包便携版与安装版 | MIT |
+
+## 已知限制
+
+- 只支持 Windows：播放依赖 mpv，登录凭证依赖 Windows DPAPI。
+- 需要网易云音乐账号；受版权或会员限制的曲目会标记为不可播放，试听曲目只播放上游标出的范围。
+- 社区接口不是官方接口，可用性取决于网易云服务的变化。
+
+## 许可证
+
+本仓库的源代码以 [MIT 许可证](LICENSE) 发布。
