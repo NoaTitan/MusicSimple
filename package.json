@@ -1,0 +1,33 @@
+{
+  "name": "cloud-music-simple",
+  "version": "0.1.0",
+  "description": "本地运行的 Vue 3 音乐播放器",
+  "scripts": {
+    "dev": "node server/start.mjs",
+    "preview": "node server/start.mjs --preview",
+    "check": "vue-tsc --noEmit",
+    "build": "vue-tsc --noEmit && vite build",
+    "test": "node --test"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "dependencies": {
+    "@neteasecloudmusicapienhanced/api": "4.41.1",
+    "lucide-vue-next": "^0.577.0",
+    "pinia": "^4.1.0",
+    "qrcode": "^1.5.4",
+    "vue": "^3.5.47",
+    "vue-router": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/qrcode": "^1.5.6",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.1",
+    "vue-tsc": "^3.3.14"
+  },
+  "private": true
+}

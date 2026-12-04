@@ -1,0 +1,105 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { createConnection, type Socket } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { ServiceError } from './player.ts'
+
+type CommandValue = string | number | boolean
+type MpvEvent = { event: string; reason?: string }
+
+export class Mpv {
+  private child?: ChildProcess
+  private socket?: Socket
+  private connecting?: Promise<Socket>
+  private sequence = 0
+  private pending = new Map<number, { timer: NodeJS.Timeout; finish: (response?: { error?: string; data?: unknown }) => void }>()
+  private event: (event: MpvEvent) => void
+
+  constructor(event: (event: MpvEvent) => void) { this.event = event }
+
+  get started() { return Boolean(this.socket) }
+
+  send(command: CommandValue[]): Promise<unknown> {
+    return this.connection().then(socket => new Promise((resolve, reject) => {
+      const id = ++this.sequence
+      const finish = (response?: { error?: string; data?: unknown }) => {
+        clearTimeout(timer)
+        this.pending.delete(id)
+        if (response?.error === 'success') resolve(response.data)
+        else reject(new ServiceError(502, 'PLAYER', '播放器未能完成这次操作。'))
+      }
+      const timer = setTimeout(finish, 3500)
+      this.pending.set(id, { timer, finish })
+      socket.write(JSON.stringify({ command, request_id: id }) + '\n', error => { if (error) finish() })
+    }))
+  }
+
+  close() {
+    this.socket?.destroy()
+    this.child?.kill()
+    this.socket = undefined
+    this.child = undefined
+    for (const request of this.pending.values()) request.finish()
+  }
+
+  private connection() {
+    if (this.socket && !this.socket.destroyed) return Promise.resolve(this.socket)
+    this.connecting ??= this.start().finally(() => { this.connecting = undefined })
+    return this.connecting
+  }
+
+  private async start() {
+    const executable = fileURLToPath(new URL('../.local/mpv/mpv.exe', import.meta.url))
+    const name = 'CloudMusicSimple-' + randomUUID()
+    const address = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name)
+    const child = spawn(existsSync(executable) ? executable : 'mpv', [
+      '--idle=yes', '--no-config', '--no-terminal', '--no-video', '--force-window=no', '--tls-verify=yes',
+      '--input-ipc-server=' + address,
+    ], { windowsHide: true, stdio: 'ignore' })
+    this.child = child
+    let ended = false
+    child.once('error', () => { ended = true })
+    child.once('exit', () => { ended = true })
+
+    for (let attempt = 0; attempt < 60 && !ended && this.child === child; attempt++) {
+      const socket = await new Promise<Socket | undefined>(resolve => {
+        const candidate = createConnection(address)
+        candidate.once('error', () => resolve(undefined))
+        candidate.once('connect', () => resolve(candidate))
+      })
+      if (socket) {
+        if (this.child !== child) { socket.destroy(); break }
+        this.socket = socket
+        this.listen(socket)
+        return socket
+      }
+      await delay(50)
+    }
+    if (this.child === child) this.close()
+    throw new ServiceError(503, 'PLAYER', '无法启动 mpv。请确认本机可运行便携播放器。')
+  }
+
+  private listen(socket: Socket) {
+    let buffer = ''
+    socket.setEncoding('utf8')
+    socket.on('data', chunk => {
+      buffer += chunk
+      let newline = buffer.indexOf('\n')
+      while (newline !== -1) {
+        const line = buffer.slice(0, newline)
+        buffer = buffer.slice(newline + 1)
+        if (line.trim()) {
+          const message = JSON.parse(line)
+          if (typeof message.request_id === 'number') this.pending.get(message.request_id)?.finish(message)
+          if (typeof message.event === 'string') this.event(message)
+        }
+        newline = buffer.indexOf('\n')
+      }
+    })
+    socket.once('close', () => { if (this.socket === socket) this.close() })
+  }
+}

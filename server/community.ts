@@ -1,0 +1,341 @@
+import { createRequire } from 'node:module'
+import QRCode from 'qrcode'
+import type { PlayerAction, Playlist, PlaylistDetail, Session, Song, TrackList } from '../shared/music.ts'
+import { NetworkPlayer, type SoundSource } from './network-player.ts'
+import { ServiceError } from './player.ts'
+import { communitySessionFile } from './session-file.ts'
+
+type Json = Record<string, unknown>
+type Result = { body?: unknown; cookie?: string[] }
+type Request = (options: Json) => Promise<Result>
+const record = (data: unknown): Json => data && typeof data === 'object' && !Array.isArray(data) ? data as Json : {}
+const list = (data: unknown) => Array.isArray(data) ? data as unknown[] : []
+const string = (data: unknown) => typeof data === 'string' ? data : undefined
+const number = (data: unknown) => typeof data === 'number' && Number.isFinite(data) ? data : undefined
+const idOf = (data: unknown) => /^(?!0$)\d{1,20}$/.test(String(data)) ? String(data) : undefined
+const require = createRequire(import.meta.url)
+let modules: Record<string, Request> | undefined
+
+function getModule(name: string) {
+  if (!modules) {
+    process.env.ENABLE_GENERAL_UNBLOCK = 'false'
+    process.env.ENABLE_PROXY = 'false'
+    process.env.ENABLE_RANDOM_CN_IP = 'false'
+    process.env.DOTENV_CONFIG_QUIET = 'true'
+    modules = require('@neteasecloudmusicapienhanced/api') as Record<string, Request>
+  }
+  return modules[name]
+}
+
+function mediaUrl(value: unknown, audio = false) {
+  try {
+    const url = new URL(String(value))
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) return
+    const netease = /(^|\.)music\.(126\.net|163\.com)$/.test(url.hostname)
+    const cdn = /^m\d+(c)?\.music\.126\.net$/.test(url.hostname)
+    if (!(audio ? cdn : netease)) return
+    url.protocol = 'https:'
+    return url.href
+  } catch { /* An absent or foreign resource is unavailable. */ }
+}
+
+export function sessionCookie(result: Result) {
+  const source = result.cookie?.length ? result.cookie.join(';') : string(record(result.body).cookie) ?? ''
+  const values = new Map<string, string>()
+  for (const pair of source.split(';')) {
+    const entry = /^\s*(MUSIC_U|MUSIC_R_T|__csrf|NMTID)=([^\r\n]*)$/.exec(pair)
+    if (entry?.[2]) values.set(entry[1], entry[2])
+  }
+  return values.has('MUSIC_U') ? [...values].map(([key, value]) => key + '=' + value).join('; ') : ''
+}
+
+export function communitySong(value: unknown, suppliedRights?: unknown): Song | undefined {
+  const song = record(value)
+  const id = idOf(song.id)
+  const title = string(song.name)
+  if (!id || !title) return
+  const album = record(song.al ?? song.album)
+  const artists = list(song.ar ?? song.artists).map(artist => string(record(artist).name)).filter(Boolean)
+  const rights = record(suppliedRights ?? song.privilege)
+  const cover = mediaUrl(album.picUrl ?? song.picUrl)
+  const duration = number(song.dt ?? song.duration)
+  const restricted = number(rights.st)
+  return {
+    id, title, album: string(album.name) ?? '—', artist: artists.join(' / ') || '未知歌手',
+    duration: (duration ?? 0) / 1000, artwork: cover ? { url: cover } : undefined,
+    availability: restricted !== undefined && restricted < 0 ? 'unavailable' : 'unknown',
+  }
+}
+
+export function communitySource(value: unknown): SoundSource | undefined {
+  const entry = record(value)
+  if (entry.code !== 200) return
+  const url = mediaUrl(entry.url, true)
+  if (!url) return
+  if (entry.freeTrialInfo == null) return { url }
+  const trial = record(entry.freeTrialInfo)
+  const start = number(trial.start)
+  const end = number(trial.end)
+  if (start === undefined || end === undefined || start < 0 || end <= start) return
+  return { url, trial: { start, end } }
+}
+
+function playlistItem(value: unknown): Playlist | undefined {
+  const playlist = record(value)
+  const id = idOf(playlist.id)
+  const title = string(playlist.name)
+  if (!id || !title) return
+  const cover = mediaUrl(playlist.coverImgUrl)
+  return { id, title, count: number(playlist.trackCount), description: string(playlist.description), artwork: cover ? { url: cover } : undefined }
+}
+
+function errorFor(code: unknown) {
+  return code === 301 || code === 401
+    ? new ServiceError(401, 'AUTH', '网易云登录已失效，请重新扫码。')
+    : new ServiceError(502, 'UPSTREAM', '网易云请求暂时失败，请稍后重试。')
+}
+
+export class CommunityMusic {
+  private cookie = ''
+  private account?: { id: string; profile: Session['profile']; checkedAt: number }
+  private qr?: { key: string; authorization: NonNullable<Session['authorization']> }
+  private expired = false
+  private checking?: Promise<Session>
+  private issuing?: Promise<Session>
+  private generation = 0
+  private restoring?: Promise<void>
+  private saving: Promise<unknown> = Promise.resolve()
+  private catalog = new Map<string, Song>()
+  private player = new NetworkPlayer(id => this.resolveSound(id))
+
+  private async call(name: string, options: Json = {}, cookie = this.cookie) {
+    const endpoint = getModule(name)
+    try {
+      return await endpoint({ ...options, cookie, randomCNIP: false })
+    } catch (error) {
+      const code = record(record(error).body).code
+      throw errorFor(code)
+    }
+  }
+
+  private async data(name: string, options: Json = {}) {
+    const generation = this.generation
+    const cookie = this.cookie
+    try {
+      const data = record((await this.call(name, options, cookie)).body)
+      if (data.code !== 200) throw errorFor(data.code)
+      return data
+    } catch (error) {
+      if (generation === this.generation && cookie === this.cookie && error instanceof ServiceError && error.code === 'AUTH') {
+        await this.clearSession(true)
+      }
+      throw error
+    }
+  }
+
+  private async restore() {
+    this.restoring ??= communitySessionFile.load().then(cookie => { this.cookie = cookie })
+    await this.restoring
+  }
+
+  private async profile() {
+    if (!this.account || Date.now() - this.account.checkedAt > 60 * 1000) {
+      const generation = this.generation
+      const info = await this.data('user_account')
+      if (generation !== this.generation) throw errorFor(401)
+      const profile = record(info.profile)
+      const id = idOf(profile.userId ?? record(info.account).id)
+      if (!id) { await this.clearSession(true); throw errorFor(401) }
+      this.account = {
+        id, checkedAt: Date.now(), profile: {
+          name: string(profile.nickname) ?? '网易云账号', avatar: mediaUrl(profile.avatarUrl),
+        },
+      }
+    }
+    return this.account
+  }
+
+  private updateSavedSession(cookie?: string) {
+    const operation = this.saving.then(() => cookie ? communitySessionFile.save(cookie) : communitySessionFile.clear())
+    this.saving = operation.catch(() => undefined)
+    return operation
+  }
+
+  private resetSession(expired: boolean) {
+    ++this.generation
+    this.cookie = ''
+    this.account = undefined
+    this.qr = undefined
+    this.catalog.clear()
+    this.player.reset()
+    this.expired = expired
+  }
+
+  private async clearSession(expired: boolean) {
+    this.resetSession(expired)
+    await this.updateSavedSession().catch(() => undefined)
+  }
+
+  session(): Promise<Session> {
+    this.checking ??= this.check().finally(() => { this.checking = undefined })
+    return this.checking
+  }
+
+  private async check(): Promise<Session> {
+    await this.restore()
+    if (this.cookie) {
+      try { return { status: 'ready', profile: (await this.profile()).profile } }
+      catch (error) { if (!(error instanceof ServiceError && error.code === 'AUTH')) throw error }
+    }
+    const qr = this.qr
+    if (!qr) return { status: this.expired ? 'expired' : 'signed-out' }
+    if (Date.now() >= qr.authorization.expiresAt) {
+      this.qr = undefined
+      this.expired = true
+      return { status: 'expired' }
+    }
+    const result = await this.call('login_qr_check', { key: qr.key, noCookie: true }, '')
+    if (this.qr !== qr) return { status: 'signed-out' }
+    const code = record(result.body).code
+    if (code === 803) {
+      const cookie = sessionCookie(result)
+      if (!cookie) throw new ServiceError(502, 'AUTH_REPLY', '网易云已确认扫码，暂未返回有效登录状态。请重新生成二维码。')
+      this.cookie = cookie
+      this.qr = undefined
+      const account = await this.profile()
+      if (this.cookie === cookie) await this.updateSavedSession(cookie).catch(() => undefined)
+      return { status: 'ready', profile: account.profile }
+    }
+    if (code === 800) {
+      this.expired = true
+      this.qr = undefined
+      return { status: 'expired' }
+    }
+    if (code !== 801 && code !== 802) throw errorFor(code)
+    return { status: 'authorizing', authorization: qr.authorization }
+  }
+
+  login(): Promise<Session> {
+    this.issuing ??= this.issueCode().finally(() => { this.issuing = undefined })
+    return this.issuing
+  }
+
+  private async issueCode(): Promise<Session> {
+    await this.restore()
+    if (this.cookie) return this.session()
+    const generation = ++this.generation
+    this.qr = undefined
+    const response = record((await this.call('login_qr_key', { noCookie: true }, '')).body)
+    const key = string(record(response.data).unikey)
+    if (!key) throw errorFor(response.code)
+    const code = record(record((await this.call('login_qr_create', { key }, '')).body).data)
+    const url = string(code.qrurl)
+    if (!url || !/^https:\/\/music\.163\.com\/login\?/.test(url)) throw errorFor(undefined)
+    const image = await QRCode.toDataURL(url, { errorCorrectionLevel: 'M', width: 256, margin: 4 })
+    if (generation !== this.generation) return { status: 'signed-out' }
+    this.qr = { key, authorization: { image, expiresAt: Date.now() + 2 * 60 * 1000 } }
+    return { status: 'authorizing', authorization: this.qr.authorization }
+  }
+
+  async logout(): Promise<Session> {
+    await this.restore()
+    try { await this.updateSavedSession() }
+    catch { throw new ServiceError(500, 'SESSION_STORE', '无法删除本机的登录记录，请重试。') }
+    this.resetSession(false)
+    return { status: 'signed-out' }
+  }
+
+  private async requireAccount() {
+    await this.restore()
+    if (!this.cookie) throw errorFor(401)
+    return this.profile()
+  }
+
+  private normalize(items: unknown[], privileges: unknown[] = []) {
+    const rightsById = new Map(privileges.map(value => [idOf(record(value).id), value]))
+    return items.map(value => communitySong(value, rightsById.get(idOf(record(value).id))))
+      .filter((value): value is Song => Boolean(value))
+  }
+
+  private tracks(songs: Song[], total = songs.length): TrackList {
+    for (const song of songs) this.catalog.set(song.id, song)
+    return { songs, total, incomplete: songs.length < total }
+  }
+
+  async daily() {
+    await this.requireAccount()
+    const result = await this.data('recommend_songs')
+    const items = list(record(result.data).dailySongs ?? result.recommend)
+    return this.tracks(this.normalize(items, list(result.privileges)), items.length)
+  }
+
+  async search(keyword: string) {
+    await this.requireAccount()
+    const result = record((await this.data('cloudsearch', { keywords: keyword, type: 1, limit: 40, offset: 0 })).result)
+    const songs = this.normalize(list(result.songs))
+    return this.tracks(songs)
+  }
+
+  async favorite() {
+    const account = await this.requireAccount()
+    const ids = list((await this.data('likelist', { uid: account.id })).ids).map(idOf).filter((id): id is string => Boolean(id))
+    return this.details(ids)
+  }
+
+  async collected() {
+    const account = await this.requireAccount()
+    const all = new Map<string, Playlist>()
+    const limit = 200
+    let offset = 0
+    for (let page = 0; page < 10; page++) {
+      const response = await this.data('user_playlist', { uid: account.id, limit, offset })
+      const rows = list(response.playlist).map(record)
+      for (const row of rows) {
+        const item = playlistItem(row)
+        const owner = idOf(row.userId ?? record(row.creator).userId)
+        if (item && (row.subscribed === true || (owner && owner !== account.id))) all.set(item.id, item)
+      }
+      if (rows.length === 0 || response.more !== true) break
+      offset += rows.length
+    }
+    return [...all.values()]
+  }
+
+  async playlist(id: string): Promise<PlaylistDetail> {
+    await this.requireAccount()
+    if (!idOf(id)) throw new ServiceError(400, 'INVALID_INPUT', '歌单编号无效。')
+    const result = await this.data('playlist_detail', { id })
+    const raw = record(result.playlist)
+    const playlist = playlistItem(raw)
+    if (!playlist) throw new ServiceError(404, 'NOT_FOUND', '找不到这个歌单。')
+    const ids = list(raw.trackIds).map(value => idOf(record(value).id)).filter((item): item is string => Boolean(item))
+    const details = ids.length
+      ? await this.details(ids, playlist.count)
+      : this.tracks(this.normalize(list(raw.tracks), list(result.privileges)), playlist.count)
+    return { playlist, ...details }
+  }
+
+  private async details(ids: string[], total = ids.length): Promise<TrackList> {
+    const found = new Map<string, Song>()
+    for (let offset = 0; offset < ids.length; offset += 200) {
+      const result = await this.data('song_detail', { ids: ids.slice(offset, offset + 200).join(',') })
+      for (const song of this.normalize(list(result.songs), list(result.privileges))) found.set(song.id, song)
+    }
+    return this.tracks(ids.map(id => found.get(id)).filter((song): song is Song => Boolean(song)), total)
+  }
+
+  private async resolveSound(id: string) {
+    await this.requireAccount()
+    const song = this.catalog.get(id)
+    if (!song || song.availability === 'unavailable') throw new ServiceError(422, 'NO_AUDIO', '这首曲目暂无可播放的网易云音源。')
+    const reply = await this.data('song_url', { id, br: 128000 })
+    const entry = list(reply.data).find(item => idOf(record(item).id) === id)
+    const audio = communitySource(entry)
+    if (!audio) throw new ServiceError(422, 'NO_AUDIO', '网易云未向当前账号提供这个版本的可用音源。')
+    return audio
+  }
+
+  playback() { return this.player.read() }
+  act(action: PlayerAction, snapshot: boolean) { return this.player.act(action, this.catalog, snapshot) }
+  close() { this.player.reset() }
+}
