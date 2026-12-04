@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { dataDirectory } from './data-directory.ts'
 
-const file = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'CloudMusicSimple', 'community-session.dat')
+const file = join(dataDirectory, 'community-session.dat')
 
 function protect(input: string, operation: 'Protect' | 'Unprotect'): Promise<string> {
   if (process.platform !== 'win32') return Promise.reject(new Error('Windows credential storage is unavailable'))

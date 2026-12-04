@@ -1,0 +1,19 @@
+appId: com.cloudmusic.simple
+productName: CloudMusic Simple
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+extraResources:
+  - from: .local/mpv
+    to: mpv
+    filter:
+      - '**/*'
+win:
+  target:
+    - portable
+portable:
+  artifactName: CloudMusic Simple.exe
+npmRebuild: false

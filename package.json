@@ -2,11 +2,14 @@
   "name": "cloud-music-simple",
   "version": "0.1.0",
   "description": "本地运行的 Vue 3 音乐播放器",
+  "main": "dist-electron/main.js",
   "scripts": {
     "dev": "node server/start.mjs",
     "preview": "node server/start.mjs --preview",
     "check": "vue-tsc --noEmit",
     "build": "vue-tsc --noEmit && vite build",
+    "build:desktop": "vue-tsc --noEmit && vite build --config vite.electron.config.ts",
+    "package": "npm run build:desktop && electron-builder --win portable",
     "test": "node --test"
   },
   "type": "module",
@@ -25,8 +28,11 @@
     "@types/node": "^26.6.11",
     "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-vue": "^6.1.1",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "typescript": "^6.0.3",
     "vite": "^8.4.1",
+    "vite-plugin-electron": "^1.2.0",
     "vue-tsc": "^3.3.14"
   },
   "private": true

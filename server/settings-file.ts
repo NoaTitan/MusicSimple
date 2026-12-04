@@ -1,9 +1,9 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { PlayMode } from '../shared/music.ts'
+import { dataDirectory } from './data-directory.ts'
 
-export const settingsDirectory = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'CloudMusicSimple')
+export const settingsDirectory = dataDirectory
 const file = join(settingsDirectory, 'settings.json')
 
 export interface Settings {

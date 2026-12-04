@@ -3,12 +3,25 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { ServiceError } from './player.ts'
 
 type CommandValue = string | number | boolean
+
+/** The bundled player wins over a copy beside the executable, the dev checkout and PATH. */
+function mpvExecutable() {
+  const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  const portable = process.env.PORTABLE_EXECUTABLE_DIR
+  const candidates = [
+    process.env.CLOUDMUSIC_MPV,
+    portable ? join(portable, 'mpv', 'mpv.exe') : undefined,
+    resources ? join(resources, 'mpv', 'mpv.exe') : undefined,
+    join(dirname(fileURLToPath(import.meta.url)), '..', '.local', 'mpv', 'mpv.exe'),
+  ]
+  return candidates.find((candidate): candidate is string => typeof candidate === 'string' && existsSync(candidate)) ?? 'mpv'
+}
 export type MpvEvent = { event: string; reason?: string }
 
 export class Mpv {
@@ -53,10 +66,9 @@ export class Mpv {
   }
 
   private async start() {
-    const executable = fileURLToPath(new URL('../.local/mpv/mpv.exe', import.meta.url))
     const name = 'CloudMusicSimple-' + randomUUID()
     const address = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name)
-    const child = spawn(existsSync(executable) ? executable : 'mpv', [
+    const child = spawn(mpvExecutable(), [
       '--idle=yes', '--no-config', '--no-terminal', '--no-video', '--force-window=no', '--tls-verify=yes', '--volume=100',
       '--input-ipc-server=' + address,
     ], { windowsHide: true, stdio: 'ignore' })

@@ -6,9 +6,14 @@ import { ServiceError } from './player.ts'
 import { settingsFile } from './settings-file.ts'
 
 export const playerHost = '127.0.0.1'
-export const playerPort = 5173
-const hostHeader = `${playerHost}:${playerPort}`
-export const playerOrigin = `http://${hostHeader}`
+export let playerPort = 5173
+export let playerOrigin = `http://${playerHost}:${playerPort}`
+
+/** Point the API at the port the process actually listens on. */
+export function setPlayerPort(port: number) {
+  playerPort = port
+  playerOrigin = `http://${playerHost}:${port}`
+}
 const community = new CommunityMusic()
 let liveOperation: Promise<unknown> = Promise.resolve()
 const settingsReady = settingsFile.load().then(settings => {
@@ -110,6 +115,7 @@ export async function readAction(req: IncomingMessage): Promise<PlayerAction> {
 const trackList = (songs: TrackList['songs']): TrackList => ({ songs, total: songs.length, incomplete: false })
 
 async function route(req: IncomingMessage): Promise<unknown> {
+  const hostHeader = `${playerHost}:${playerPort}`
   if (req.headers.host !== hostHeader ||
       (req.headers.origin && req.headers.origin !== playerOrigin) ||
       (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) {
