@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
-import { emptyPlayback, type Mode, type Playback, type PlayerAction, type Playlist, type PlaylistDetail, type Session, type Song, type TrackList } from '../shared/music'
+import { emptyPlayback, type Playback, type PlayerAction, type Playlist, type PlaylistDetail, type Session, type Song, type TrackList } from '../shared/music'
 import { PageCache } from './page-cache'
 import { defaultPreferences, preferencesKey, readPreferences } from './preferences'
 
@@ -12,9 +12,8 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(endpoint: string, mode: Mode, body?: unknown): Promise<T> {
+export async function api<T>(endpoint: string, body?: unknown): Promise<T> {
   const url = new URL(`/api/${endpoint}`, window.location.origin)
-  url.searchParams.set('mode', mode)
   try {
     const response = await fetch(url, body === undefined ? {} : {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -30,14 +29,8 @@ export async function api<T>(endpoint: string, mode: Mode, body?: unknown): Prom
 
 type Control = Extract<PlayerAction, { type: 'seek' }>
 
-function readMode(): Mode {
-  try { return sessionStorage.getItem('cloudMusicSimple.mode') === 'live' ? 'live' : 'demo' }
-  catch { return 'demo' }
-}
-
 export const useMusic = defineStore('music', () => {
   const preferences = ref(readPreferences({ getItem: key => localStorage.getItem(key) }))
-  const mode = ref<Mode>(readMode())
   const session = ref<Session>({ status: 'signed-out' })
   const playback = shallowRef<Playback>(emptyPlayback())
   const pendingSong = shallowRef<Song | null>(null)
@@ -51,8 +44,8 @@ export const useMusic = defineStore('music', () => {
   const pendingLikes = new Set<string>()
   const playerBusy = ref(false)
   const accountBusy = ref(false)
-  const authenticated = computed(() => mode.value === 'demo' || session.value.status === 'ready')
-  const needsAuthorization = computed(() => mode.value === 'live' && !authenticated.value)
+  const authenticated = computed(() => session.value.status === 'ready')
+  const needsAuthorization = computed(() => !authenticated.value)
   const currentSongId = computed(() => playback.value.song?.id)
   const playingSongId = computed(() => playback.value.playing ? currentSongId.value : undefined)
   const liked = computed(() => new Set(likedIds.value))
@@ -92,8 +85,7 @@ export const useMusic = defineStore('music', () => {
   }
 
   function loadPage(endpoint: string, force: boolean) {
-    const source = mode.value
-    return pages.load(endpoint, () => api<TrackList | PlaylistDetail>(endpoint, source), force)
+    return pages.load(endpoint, () => api<TrackList | PlaylistDetail>(endpoint), force)
   }
 
   async function loadPlaylists() {
@@ -101,20 +93,20 @@ export const useMusic = defineStore('music', () => {
     const version = revision
     libraryError.value = ''
     try {
-      const items = await api<Playlist[]>('playlists', mode.value)
+      const items = await api<Playlist[]>('playlists')
       if (version === revision) playlists.value = items
     } catch (error) {
       if (version !== revision) return
-      if (error instanceof ApiError && error.code === 'AUTH' && mode.value === 'live') expire()
+      if (error instanceof ApiError && error.code === 'AUTH') expire()
       else libraryError.value = error instanceof Error ? error.message : '未能加载收藏歌单'
     }
   }
 
   async function loadLikes() {
-    if (mode.value !== 'live' || !authenticated.value) return
+    if (!authenticated.value) return
     const version = revision
     try {
-      const result = await api<{ ids: string[] }>('likes', 'live')
+      const result = await api<{ ids: string[] }>('likes')
       if (version === revision) likedIds.value = result.ids
     } catch (error) {
       if (version !== revision) return
@@ -124,7 +116,7 @@ export const useMusic = defineStore('music', () => {
   }
 
   async function setLiked(id: string, next: boolean) {
-    if (mode.value !== 'live' || !authenticated.value || pendingLikes.has(id)) return
+    if (!authenticated.value || pendingLikes.has(id)) return
     pendingLikes.add(id)
     const version = revision
     const previous = likedIds.value
@@ -134,7 +126,7 @@ export const useMusic = defineStore('music', () => {
     likedIds.value = [...updated]
     likeError.value = ''
     try {
-      await api<{ id: string; liked: boolean }>('likes', 'live', { id, liked: next })
+      await api<{ id: string; liked: boolean }>('likes', { id, liked: next })
       if (version !== revision) return
       pages.delete('favorites')
       likesRevision.value++
@@ -149,12 +141,12 @@ export const useMusic = defineStore('music', () => {
   }
 
   async function refreshSession() {
-    if (mode.value !== 'live' || sessionRequest || accountBusy.value) return
+    if (sessionRequest || accountBusy.value) return
     sessionRequest = true
     const version = revision
     const request = sessionRevision
     try {
-      const result = await api<Session>('session', 'live')
+      const result = await api<Session>('session')
       if (version !== revision || request !== sessionRevision) return
       const wasReady = session.value.status === 'ready'
       if (wasReady && result.status !== 'ready') expire()
@@ -173,7 +165,7 @@ export const useMusic = defineStore('music', () => {
     accountError.value = ''
     const version = revision
     try {
-      const result = await api<Session>('session/login', 'live', {})
+      const result = await api<Session>('session/login', {})
       if (version !== revision) return
       session.value = result
       if (result.status === 'ready') await Promise.all([loadPlaylists(), loadLikes()])
@@ -191,14 +183,14 @@ export const useMusic = defineStore('music', () => {
     const playbackVersion = playback.value
     playbackRequest = true
     try {
-      const now = await api<Playback>('playback', mode.value)
+      const now = await api<Playback>('playback')
       if (version === revision && playbackVersion === playback.value && !playerBusy.value && !sendingControls.has('seek')) {
         if (now.error && now.error !== playbackVersion.error) playerError.value = now.error
         playback.value = now
       }
     } catch (error) {
       if (version !== revision) return
-      if (error instanceof ApiError && error.code === 'AUTH' && mode.value === 'live') expire()
+      if (error instanceof ApiError && error.code === 'AUTH') expire()
       else playerError.value = error instanceof Error ? error.message : '无法读取播放状态'
     } finally { playbackRequest = false }
   }
@@ -213,10 +205,10 @@ export const useMusic = defineStore('music', () => {
         queuedControls.delete(type)
         if (next.version !== revision) continue
         try {
-          await api<{ ok: true }>('playback/control', mode.value, next.action)
+          await api<{ ok: true }>('playback/control', next.action)
         } catch (error) {
           if (next.version !== revision || queuedControls.has(type)) continue
-          if (error instanceof ApiError && error.code === 'AUTH' && mode.value === 'live') expire()
+          if (error instanceof ApiError && error.code === 'AUTH') expire()
           else playerError.value = error instanceof Error ? error.message : '播放控制失败'
         }
       }
@@ -247,14 +239,14 @@ export const useMusic = defineStore('music', () => {
     if (pendingSong.value) queuedControls.delete('seek')
     const version = revision
     try {
-      const state = await api<Playback>('playback', mode.value, action)
+      const state = await api<Playback>('playback', action)
       if (version !== revision) return false
       playback.value = state
       if (state.error) playerError.value = state.error
       return true
     } catch (error) {
       if (version !== revision) return false
-      if (error instanceof ApiError && error.code === 'AUTH' && mode.value === 'live') expire()
+      if (error instanceof ApiError && error.code === 'AUTH') expire()
       else playerError.value = error instanceof Error ? error.message : '播放操作失败'
       return false
     } finally {
@@ -271,7 +263,7 @@ export const useMusic = defineStore('music', () => {
     accountError.value = ''
     const version = revision
     try {
-      const result = await api<Session>('session/logout', 'live', {})
+      const result = await api<Session>('session/logout', {})
       if (version !== revision) return
       expire()
       session.value = result
@@ -280,28 +272,9 @@ export const useMusic = defineStore('music', () => {
     } finally { accountBusy.value = false }
   }
 
-  async function setMode(value: Mode) {
-    if (value === mode.value) return
-    if (playback.value.playing) await act({ type: 'pause' })
-    revision++
-    pages.clear()
-    clearLikes()
-    mode.value = value
-    session.value = { status: 'signed-out' }
-    playlists.value = []
-    libraryError.value = ''
-    playerError.value = ''
-    accountError.value = ''
-    playback.value = emptyPlayback()
-    try { sessionStorage.setItem('cloudMusicSimple.mode', value) } catch { /* Optional session storage. */ }
-    if (value === 'live') await refreshSession()
-    else await loadPlaylists()
-    await readPlayback()
-  }
-
   return {
-    preferences, mode, session, playback, pendingSong, currentSongId, playingSongId, playlists, playerError, accountError, libraryError,
-    likedIds, liked, likeError, likesRevision, playerBusy, accountBusy, authenticated, needsAuthorization, expire, setPreference, setMode,
+    preferences, session, playback, pendingSong, currentSongId, playingSongId, playlists, playerError, accountError, libraryError,
+    likedIds, liked, likeError, likesRevision, playerBusy, accountBusy, authenticated, needsAuthorization, expire, setPreference,
     readPage, loadPage, loadPlaylists, loadLikes, setLiked, refreshSession, connect, disconnect, readPlayback, act, seekTo,
   }
 })

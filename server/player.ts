@@ -1,5 +1,4 @@
-import type { Playback, PlayerAction, PlayMode, Song } from '../shared/music.ts'
-import { emptyPlayback } from '../shared/music.ts'
+import type { PlayMode, Song } from '../shared/music.ts'
 
 export class ServiceError extends Error {
   status: number
@@ -97,89 +96,5 @@ export class PlayOrder {
     }
     this.order = [first, ...rest]
     this.cursor = 0
-  }
-}
-
-export class DemoPlayer {
-  private state = emptyPlayback()
-  private order: PlayOrder
-
-  constructor(mode: PlayMode = 'loop') {
-    this.order = new PlayOrder(mode)
-    this.state.mode = mode
-  }
-
-  setPlayMode(mode: PlayMode) {
-    this.order.setMode(mode, this.state.index)
-    this.state.mode = mode
-  }
-
-  read(): Playback {
-    const now = Date.now()
-    let position = this.state.position + (this.state.playing ? (now - this.state.sampledAt) / 1000 : 0)
-    while (this.state.playing && position >= this.state.duration) {
-      const next = this.order.advance(this.state.index)
-      const song = this.state.queue[next]
-      if (!song || this.state.duration <= 0) {
-        this.state.playing = false
-        position = this.state.duration
-        break
-      }
-      position -= this.state.duration
-      this.select(next)
-    }
-    Object.assign(this.state, { position, sampledAt: now })
-    return this.state
-  }
-
-  private select(index: number) {
-    const song = this.state.queue[index]
-    if (song) Object.assign(this.state, { song, index, position: 0, duration: song.duration })
-  }
-
-  act(action: PlayerAction, catalog: Map<string, Song>) {
-    this.read()
-    switch (action.type) {
-      case 'play':
-      case 'play-all':
-        this.state.queue = playableTracks(action.ids, catalog)
-        this.order.reset(this.state.queue.length)
-        this.select(startIndex(this.state.queue, action.start))
-        this.state.playing = true
-        break
-      case 'enqueue': {
-        const added = playableTracks(action.ids, catalog)
-        this.state.queue.push(...added)
-        this.order.append(added.length)
-        if (!this.state.song) this.select(0)
-        break
-      }
-      case 'seek':
-        this.state.position = Math.min(action.position, this.state.duration)
-        break
-      case 'mode':
-        this.setPlayMode(action.mode)
-        break
-      case 'pause':
-        this.state.playing = false
-        break
-      case 'resume':
-        if (this.state.song) {
-          if (this.state.position >= this.state.duration) this.state.position = 0
-          this.state.playing = true
-        }
-        break
-      case 'next': {
-        const next = this.order.advance(this.state.index)
-        if (next >= 0) this.select(next)
-        break
-      }
-      case 'previous': {
-        const previous = this.order.rewind(this.state.index)
-        if (previous >= 0) this.select(previous)
-        break
-      }
-    }
-    return this.read()
   }
 }

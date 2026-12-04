@@ -1,36 +1,47 @@
 import assert from 'node:assert/strict'
 import type { IncomingMessage } from 'node:http'
 import { test } from 'node:test'
-import { demoSongs } from '../shared/demo.ts'
+import type { PlayMode, Song } from '../shared/music.ts'
 import { communitySong, communitySource, likeParams, sessionCookie } from '../server/community.ts'
 import { readAction } from '../server/index.ts'
 import type { MpvEvent } from '../server/mpv.ts'
 import { NetworkPlayer } from '../server/network-player.ts'
-import { DemoPlayer, playableTracks, ServiceError } from '../server/player.ts'
+import { playableTracks, ServiceError } from '../server/player.ts'
 import { parseSettings } from '../server/settings-file.ts'
 import { defaultPreferences, preferencesKey, readPreferences } from '../src/preferences.ts'
 
-test('demo playback keeps its queue through pause, seek and natural advance', context => {
-  const clock = context.mock.method(Date, 'now', () => 10000)
-  const catalog = new Map(demoSongs.map(song => [song.id, song]))
-  const player = new DemoPlayer()
-  const ids = demoSongs.slice(0, 2).map(song => song.id)
-  assert.equal(player.act({ type: 'play-all', ids }, catalog).song?.id, ids[0])
-  player.act({ type: 'seek', position: 31 }, catalog)
-  clock.mock.mockImplementation(() => 12000)
-  assert.equal(player.read().song?.id, ids[1])
-  assert.equal(player.read().position, 1)
-  player.act({ type: 'pause' }, catalog)
-  clock.mock.mockImplementation(() => 35000)
-  assert.equal(player.read().position, 1)
-  assert.deepEqual(player.read().queue.map(song => song.id), ids)
-  player.act({ type: 'previous' }, catalog)
-  assert.equal(player.read().position, 0)
-  assert.equal(player.read().song?.id, ids[0])
-})
+const songs: Song[] = Array.from({ length: 4 }, (_, index) => ({
+  id: 'song-' + (index + 1),
+  title: '曲目 ' + (index + 1),
+  artist: '歌手',
+  album: '专辑',
+  duration: 32,
+  availability: 'available',
+}))
+const ids = songs.map(song => song.id)
+
+function createPlayer(count = songs.length, mode?: PlayMode) {
+  const catalog = new Map(songs.slice(0, count).map(song => [song.id, song]))
+  let emit: (event: MpvEvent) => void = () => {}
+  const mpv = {
+    started: true,
+    async send(command: (string | number | boolean)[]) {
+      return command[0] === 'get_property'
+        ? { 'time-pos': 5, duration: 32, pause: false, 'paused-for-cache': false }[String(command[1])]
+        : undefined
+    },
+    close() {},
+  }
+  const player = new NetworkPlayer(
+    async () => ({ url: 'https://m701.music.126.net/fixture.mp3' }),
+    event => { emit = event; return mpv },
+    mode,
+  )
+  return { player, catalog, emit: (event: MpvEvent) => emit(event) }
+}
 
 test('unplayable entries are filtered without losing valid queue ordering', () => {
-  const [song, other] = demoSongs
+  const [song, other] = songs
   const catalog = new Map([[song.id, song], [other.id, { ...other, availability: 'unavailable' as const }]])
   assert.deepEqual(playableTracks([other.id, song.id], catalog), [song])
   assert.throws(() => playableTracks([other.id], catalog), (error: unknown) => error instanceof ServiceError && error.code === 'NO_AUDIO')
@@ -54,7 +65,7 @@ test('saved preferences survive reload, with safe defaults for corrupt or unavai
   const written = { reducedMotion: true, opaque: true }
   assert.deepEqual(readPreferences({ getItem: key => key === preferencesKey ? JSON.stringify(written) : null }), written)
   assert.deepEqual(readPreferences({ getItem: () => '{"volume":900,"opaque":"true"}' }), defaultPreferences)
-  assert.deepEqual(readPreferences({ getItem: () => '{"opaque":true,"reducedMotion":true}' }), { reducedMotion: true, opaque: true })
+  assert.deepEqual(readPreferences({ getItem: () => '{"opaque":true,"reducedMotion":true}' }), { opaque: true, reducedMotion: true })
   assert.deepEqual(readPreferences({ getItem: () => 'bad json' }), defaultPreferences)
   assert.deepEqual(readPreferences({ getItem: () => { throw new Error('storage disabled') } }), defaultPreferences)
 })
@@ -76,7 +87,7 @@ test('audio accepts authorized NetEase CDN responses and retains trial boundarie
 })
 
 test('an mpv event that lands during a playback sample is never overwritten by that sample', async () => {
-  const song = demoSongs[0]
+  const song = songs[0]
   const catalog = new Map([[song.id, song]])
   const properties: Record<string, unknown> = { 'time-pos': 12, duration: 32, pause: false, 'paused-for-cache': false }
   let emit: (event: MpvEvent) => void = () => {}
@@ -105,7 +116,7 @@ test('an mpv event that lands during a playback sample is never overwritten by t
 
   assert.equal(state.song?.id, song.id)
   assert.equal(state.playing, false)
-  assert.equal(state.error, '网易云音源未能播放，请重试或切歌。')
+  assert.equal(state.error, '网易云音源未能播放，请重试或切歌')
 })
 
 test('like requests send the string flag the community module expects', () => {
@@ -121,130 +132,96 @@ test('saved settings fall back to list loop for missing, invalid or corrupt cont
   assert.deepEqual(parseSettings('bad json'), { playMode: 'loop' })
 })
 
-test('list loop wraps to the first track when the queue ends', context => {
-  const clock = context.mock.method(Date, 'now', () => 10000)
-  const catalog = new Map(demoSongs.map(song => [song.id, song]))
-  const ids = demoSongs.slice(0, 2).map(song => song.id)
-  const player = new DemoPlayer()
-  player.act({ type: 'play-all', ids }, catalog)
-  assert.equal(player.act({ type: 'next' }, catalog).song?.id, ids[1])
-  player.act({ type: 'seek', position: 31 }, catalog)
-  clock.mock.mockImplementation(() => 12000)
-  const state = player.read()
-  assert.equal(state.song?.id, ids[0])
-  assert.equal(state.position, 1)
-  assert.equal(state.playing, true)
-  assert.equal(player.act({ type: 'previous' }, catalog).song?.id, ids[1])
-})
-
-test('shuffle plays every queued track once before reshuffling and rewinds to the previous track', context => {
-  context.mock.method(Date, 'now', () => 10000)
-  context.mock.method(Math, 'random', () => 0.5)
-  const catalog = new Map(demoSongs.map(song => [song.id, song]))
-  const ids = demoSongs.slice(0, 4).map(song => song.id)
-  const player = new DemoPlayer()
-  player.act({ type: 'play-all', ids }, catalog)
-  const state = player.act({ type: 'mode', mode: 'shuffle' }, catalog)
-  assert.equal(state.mode, 'shuffle')
-  assert.equal(state.song?.id, ids[0])
-
-  const visited = [state.song?.id]
-  for (let step = 1; step < ids.length; step++) visited.push(player.act({ type: 'next' }, catalog).song?.id)
-  assert.deepEqual([...visited].sort(), [...ids].sort())
-  assert.equal(player.act({ type: 'previous' }, catalog).song?.id, visited[visited.length - 2])
-
-  player.act({ type: 'next' }, catalog)
-  const current = player.read().song?.id
-  assert.notEqual(player.act({ type: 'next' }, catalog).song?.id, current)
+test('list loop wraps to the first track when the queue ends', async () => {
+  const { player, catalog, emit } = createPlayer(2)
+  await player.act({ type: 'play-all', ids: ids.slice(0, 2) }, catalog, true)
+  emit({ event: 'file-loaded' })
+  emit({ event: 'end-file', reason: 'eof' })
+  assert.equal((await player.act({ type: 'pause' }, catalog, true)).song?.id, ids[1])
+  emit({ event: 'end-file', reason: 'eof' })
+  assert.equal((await player.act({ type: 'pause' }, catalog, true)).song?.id, ids[0])
 })
 
 test('network playback follows the play mode on natural end and a mode change keeps the current track', async () => {
-  const songs = demoSongs.slice(0, 3)
-  const catalog = new Map(songs.map(song => [song.id, song]))
-  const properties: Record<string, unknown> = { 'time-pos': 5, duration: 32, pause: false, 'paused-for-cache': false }
-  let emit: (event: MpvEvent) => void = () => {}
-  const mpv = {
-    started: true,
-    async send(command: (string | number | boolean)[]) {
-      return command[0] === 'get_property' ? properties[String(command[1])] : undefined
-    },
-    close() {},
-  }
-  const player = new NetworkPlayer(
-    async () => ({ url: 'https://m701.music.126.net/fixture.mp3' }),
-    event => { emit = event; return mpv },
-  )
-
-  await player.act({ type: 'play-all', ids: songs.map(song => song.id) }, catalog, true)
+  const { player, catalog, emit } = createPlayer(3)
+  await player.act({ type: 'play-all', ids: ids.slice(0, 3) }, catalog, true)
   emit({ event: 'file-loaded' })
   emit({ event: 'end-file', reason: 'eof' })
   const looped = await player.act({ type: 'pause' }, catalog, true)
-  assert.equal(looped.song?.id, songs[1].id)
+  assert.equal(looped.song?.id, ids[1])
 
   const switched = await player.act({ type: 'mode', mode: 'shuffle' }, catalog, true)
   assert.equal(switched.mode, 'shuffle')
-  assert.equal(switched.song?.id, songs[1].id)
+  assert.equal(switched.song?.id, ids[1])
 
   emit({ event: 'end-file', reason: 'eof' })
   const shuffled = await player.act({ type: 'pause' }, catalog, true)
-  assert.notEqual(shuffled.song?.id, songs[1].id)
-  assert.ok(songs.some(song => song.id === shuffled.song?.id))
+  assert.notEqual(shuffled.song?.id, ids[1])
+  assert.ok(ids.slice(0, 3).includes(shuffled.song?.id ?? ''))
 })
 
-test('clicking a track queues the whole list and starts from that track', context => {
-  context.mock.method(Date, 'now', () => 10000)
-  const catalog = new Map(demoSongs.map(song => [song.id, song]))
-  const ids = demoSongs.slice(0, 4).map(song => song.id)
-  const player = new DemoPlayer()
-  const state = player.act({ type: 'play', ids, start: ids[2] }, catalog)
+test('shuffle plays every queued track once before reshuffling and rewinds to the previous track', async context => {
+  context.mock.method(Math, 'random', () => 0.5)
+  const { player, catalog } = createPlayer(4)
+  await player.act({ type: 'play-all', ids }, catalog, true)
+  const switched = await player.act({ type: 'mode', mode: 'shuffle' }, catalog, true)
+  assert.equal(switched.mode, 'shuffle')
+  assert.equal(switched.song?.id, ids[0])
+
+  const visited = [switched.song?.id]
+  for (let step = 1; step < ids.length; step++) visited.push((await player.act({ type: 'next' }, catalog, true)).song?.id)
+  assert.deepEqual([...visited].sort(), [...ids].sort())
+  assert.equal((await player.act({ type: 'previous' }, catalog, true)).song?.id, visited[visited.length - 2])
+
+  const current = (await player.read()).song?.id
+  assert.notEqual((await player.act({ type: 'next' }, catalog, true)).song?.id, current)
+})
+
+test('clicking a track queues the whole list and starts from that track', async () => {
+  const { player, catalog } = createPlayer(4)
+  const state = await player.act({ type: 'play', ids, start: ids[2] }, catalog, true)
   assert.deepEqual(state.queue.map(song => song.id), ids)
   assert.equal(state.index, 2)
   assert.equal(state.song?.id, ids[2])
-  assert.equal(player.act({ type: 'next' }, catalog).song?.id, ids[3])
-  assert.equal(player.act({ type: 'previous' }, catalog).song?.id, ids[2])
+  assert.equal((await player.act({ type: 'next' }, catalog, true)).song?.id, ids[3])
+  assert.equal((await player.act({ type: 'previous' }, catalog, true)).song?.id, ids[2])
 })
 
-test('shuffle starts from the clicked track and still covers every queued track', context => {
-  context.mock.method(Date, 'now', () => 10000)
+test('shuffle starts from the clicked track and still covers every queued track', async context => {
   context.mock.method(Math, 'random', () => 0.5)
-  const catalog = new Map(demoSongs.map(song => [song.id, song]))
-  const ids = demoSongs.slice(0, 4).map(song => song.id)
-  const player = new DemoPlayer('shuffle')
-  const state = player.act({ type: 'play', ids, start: ids[2] }, catalog)
+  const { player, catalog } = createPlayer(4, 'shuffle')
+  const state = await player.act({ type: 'play', ids, start: ids[2] }, catalog, true)
   assert.deepEqual(state.queue.map(song => song.id), ids)
   assert.equal(state.song?.id, ids[2])
   const visited = [state.song?.id]
-  for (let step = 1; step < ids.length; step++) visited.push(player.act({ type: 'next' }, catalog).song?.id)
+  for (let step = 1; step < ids.length; step++) visited.push((await player.act({ type: 'next' }, catalog, true)).song?.id)
   assert.deepEqual([...visited].sort(), [...ids].sort())
 })
 
-test('network playback starts the queue at the clicked track', async () => {
-  const songs = demoSongs.slice(0, 3)
-  const catalog = new Map(songs.map(song => [song.id, song]))
-  const mpv = {
-    started: true,
-    async send(command: (string | number | boolean)[]) {
-      return command[0] === 'get_property' ? { 'time-pos': 5, duration: 32, pause: false, 'paused-for-cache': false }[String(command[1])] : undefined
-    },
-    close() {},
-  }
-  const player = new NetworkPlayer(async () => ({ url: 'https://m701.music.126.net/fixture.mp3' }), () => mpv)
-  const state = await player.act({ type: 'play', ids: songs.map(song => song.id), start: songs[2].id }, catalog, true)
-  assert.equal(state.song?.id, songs[2].id)
-  assert.equal(state.index, 2)
-  assert.deepEqual(state.queue.map(song => song.id), songs.map(song => song.id))
+test('selecting a queued track plays it and keeps the queue', async () => {
+  const { player, catalog } = createPlayer(4)
+  await player.act({ type: 'play-all', ids }, catalog, true)
+  const state = await player.act({ type: 'select', index: 3 }, catalog, true)
+  assert.equal(state.song?.id, ids[3])
+  assert.equal(state.index, 3)
+  assert.deepEqual(state.queue.map(song => song.id), ids)
+  const ignored = await player.act({ type: 'select', index: 9 }, catalog, true)
+  assert.equal(ignored.song?.id, ids[3])
 })
 
-test('play requests accept a whole list with a start track and reject malformed ones', async () => {
+test('playback requests accept whole lists and queue positions, and reject malformed ones', async () => {
   const request = (value: unknown) => ({
     async *[Symbol.asyncIterator]() { yield JSON.stringify(value) },
   }) as unknown as IncomingMessage
   const invalid = (error: unknown) => error instanceof ServiceError && error.code === 'INVALID_INPUT'
   assert.deepEqual(await readAction(request({ type: 'play', ids: ['1', '2', '3'], start: '2' })), { type: 'play', ids: ['1', '2', '3'], start: '2' })
   assert.deepEqual(await readAction(request({ type: 'play-all', ids: ['1'] })), { type: 'play-all', ids: ['1'] })
+  assert.deepEqual(await readAction(request({ type: 'select', index: 2 })), { type: 'select', index: 2 })
   await assert.rejects(readAction(request({ type: 'play', ids: ['1'], start: 7 })), invalid)
   await assert.rejects(readAction(request({ type: 'play', ids: [] })), invalid)
   await assert.rejects(readAction(request({ type: 'enqueue', ids: ['1'], start: '1' })), invalid)
+  await assert.rejects(readAction(request({ type: 'select', index: -1 })), invalid)
+  await assert.rejects(readAction(request({ type: 'select', index: 1.5 })), invalid)
   await assert.rejects(readAction(request({ type: 'play', ids: Array.from({ length: 5001 }, (_, index) => String(index + 1)) })),
     (error: unknown) => error instanceof ServiceError && error.status === 413)
 })

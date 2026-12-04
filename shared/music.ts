@@ -1,10 +1,8 @@
-export type Mode = 'demo' | 'live'
 export type PlayMode = 'loop' | 'shuffle'
 export type Availability = 'available' | 'preview' | 'unavailable' | 'unknown'
 
 export interface Artwork {
   url?: string
-  tile?: number
 }
 
 export interface Song {
@@ -15,7 +13,6 @@ export interface Song {
   duration: number
   artwork?: Artwork
   availability: Availability
-  audio?: string
 }
 
 export interface Playlist {
@@ -58,6 +55,7 @@ export interface Playback {
 export type PlayerAction =
   | { type: 'play' | 'play-all'; ids: string[]; start?: string }
   | { type: 'enqueue'; ids: string[] }
+  | { type: 'select'; index: number }
   | { type: 'seek'; position: number }
   | { type: 'mode'; mode: PlayMode }
   | { type: 'pause' | 'resume' | 'next' | 'previous' }

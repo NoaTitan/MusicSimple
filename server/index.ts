@@ -1,8 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { demoPlaylistSongs, demoPlaylists, demoSongs } from '../shared/demo.ts'
-import type { Mode, PlayerAction, PlayMode, TrackList } from '../shared/music.ts'
+import type { PlayerAction, PlayMode, TrackList } from '../shared/music.ts'
 import { CommunityMusic } from './community.ts'
-import { DemoPlayer, ServiceError } from './player.ts'
+import { ServiceError } from './player.ts'
 import { settingsFile } from './settings-file.ts'
 
 export const playerHost = '127.0.0.1'
@@ -10,11 +9,8 @@ export const playerPort = 5173
 const hostHeader = `${playerHost}:${playerPort}`
 export const playerOrigin = `http://${hostHeader}`
 const community = new CommunityMusic()
-const demo = new DemoPlayer()
-const demoCatalog = new Map(demoSongs.map(song => [song.id, song]))
 let liveOperation: Promise<unknown> = Promise.resolve()
 const settingsReady = settingsFile.load().then(settings => {
-  demo.setPlayMode(settings.playMode)
   community.setPlayMode(settings.playMode)
 }).catch(() => undefined)
 function persistMode(mode: PlayMode) {
@@ -68,6 +64,9 @@ export async function readAction(req: IncomingMessage): Promise<PlayerAction> {
       if (action.ids.length > maxIds) throw new ServiceError(413, 'INVALID_INPUT', `列表太大，一次最多播放 ${maxIds} 首`)
       if (action.start !== undefined && (action.type === 'enqueue' || !isId(action.start))) break
       return action
+    case 'select':
+      if (Number.isInteger(action.index) && action.index >= 0 && action.index < maxIds) return action
+      break
     case 'seek':
       if (Number.isFinite(action.position) && action.position >= 0 && action.position <= 86400) return action
       break
@@ -95,31 +94,24 @@ async function route(req: IncomingMessage): Promise<unknown> {
     throw new ServiceError(403, 'ORIGIN', '请求来源无效')
   }
   const url = new URL(req.url ?? '/', playerOrigin)
-  const mode: Mode = url.searchParams.get('mode') === 'live' ? 'live' : 'demo'
-  const live = mode === 'live'
   const key = `${req.method} ${url.pathname}`
   switch (key) {
     case 'GET /api/health':
       return { app: 'cloud-music-simple' }
     case 'GET /api/session':
-      return live ? community.session() : { status: 'signed-out' }
+      return community.session()
     case 'POST /api/session/login':
       return community.login()
     case 'POST /api/session/logout':
       return community.logout()
     case 'GET /api/playback':
-      return live ? community.playback() : demo.read()
+      return community.playback()
     case 'POST /api/playback':
     case 'POST /api/playback/control': {
       const action = await readAction(req)
       const snapshot = key === 'POST /api/playback'
       if (!snapshot && action.type !== 'seek') {
         throw new ServiceError(400, 'INVALID_INPUT', '此接口仅用于进度控制')
-      }
-      if (!live) {
-        const playback = demo.act(action, demoCatalog)
-        if (action.type === 'mode') persistMode(action.mode)
-        return snapshot ? playback : { ok: true }
       }
       const work = liveOperation.then(() => community.act(action, snapshot))
       liveOperation = work.catch(() => undefined)
@@ -128,31 +120,24 @@ async function route(req: IncomingMessage): Promise<unknown> {
       return result
     }
     case 'GET /api/likes':
-      return live ? { ids: await community.likedIds() } : { ids: [] }
+      return { ids: await community.likedIds() }
     case 'POST /api/likes': {
-      if (!live) throw new ServiceError(400, 'INVALID_INPUT', '演示模式不支持喜欢歌曲')
       const like = await readLike(req)
       return community.setLiked(like.id, like.liked)
     }
     case 'GET /api/daily':
-      return live ? community.daily() : trackList(demoSongs.slice(0, 8))
+      return community.daily()
     case 'GET /api/favorites':
-      return live ? community.favorite() : trackList(demoSongs.filter((_, i) => [0, 1, 3, 5, 7, 8, 10].includes(i)))
+      return community.favorite()
     case 'GET /api/playlists':
-      return live ? community.collected() : demoPlaylists
+      return community.collected()
     case 'GET /api/search': {
       const query = (url.searchParams.get('q') ?? '').trim().slice(0, 100)
-      if (!query) return trackList([])
-      return live ? community.search(query) : trackList(demoSongs.filter(song =>
-        [song.title, song.artist, song.album].some(value => value.toLowerCase().includes(query.toLowerCase()))))
+      return query ? community.search(query) : trackList([])
     }
   }
   const match = /^\/api\/playlists\/([\w-]{1,128})$/.exec(url.pathname)
-  if (req.method === 'GET' && match) {
-    if (live) return community.playlist(match[1])
-    const playlist = demoPlaylists.find(item => item.id === match[1])
-    if (playlist) return { playlist, ...trackList(demoPlaylistSongs[playlist.id]) }
-  }
+  if (req.method === 'GET' && match) return community.playlist(match[1])
   throw new ServiceError(404, 'NOT_FOUND', '找不到这个页面或歌单')
 }
 

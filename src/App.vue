@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowDownUp, AudioLines, CalendarDays, ChevronDown, CircleUserRound, Headphones, Heart, LibraryBig, LogIn, Menu, RefreshCw, Search, Settings2, X } from 'lucide-vue-next'
+import { AudioLines, CalendarDays, ChevronDown, CircleUserRound, Heart, LibraryBig, LogIn, Menu, RefreshCw, Search, Settings2, X } from 'lucide-vue-next'
 import CoverArt from './CoverArt.vue'
 import PlayerBar from './PlayerBar.vue'
 import { useMusic } from './store'
@@ -14,7 +14,7 @@ const accountOpen = ref(false)
 const navOpen = ref(false)
 const accountButton = ref<HTMLButtonElement>()
 const accountPanel = ref<HTMLElement>()
-const label = computed(() => store.session.profile?.name ?? (store.mode === 'demo' ? '演示模式' : '网易云账号'))
+const label = computed(() => store.session.profile?.name ?? '网易云账号')
 const clock = ref(Date.now())
 const qrSeconds = computed(() => Math.max(0, Math.ceil(((store.session.authorization?.expiresAt ?? 0) - clock.value) / 1000)))
 const qrImage = computed(() => qrSeconds.value > 0 && !store.accountBusy ? store.session.authorization?.image : undefined)
@@ -26,13 +26,6 @@ let sessionTicker: number | undefined
 function submitSearch() {
   const keyword = search.value.trim()
   void router.push({ name: 'search', query: keyword ? { q: keyword } : {} })
-}
-
-async function selectMode(mode: 'demo' | 'live') {
-  if (mode !== store.mode) {
-    await router.push({ name: 'daily' })
-    await store.setMode(mode)
-  }
 }
 
 function outside(event: PointerEvent) {
@@ -55,11 +48,10 @@ watch(() => route.fullPath, () => {
 watch(() => store.session.authorization, () => { clock.value = Date.now() })
 
 onMounted(() => {
-  if (store.mode === 'demo') void store.loadPlaylists()
-  else void store.refreshSession()
+  void store.refreshSession()
   void store.readPlayback()
   playbackTicker = window.setInterval(() => {
-    if (store.mode === 'demo' || store.playback.playing || !document.hidden) void store.readPlayback()
+    if (store.playback.playing || !document.hidden) void store.readPlayback()
   }, 2200)
   sessionTicker = window.setInterval(() => { void store.refreshSession() }, 5600)
   qrTicker = window.setInterval(() => { if (store.session.authorization) clock.value = Date.now() }, 1000)
@@ -100,7 +92,6 @@ onBeforeUnmount(() => {
           <span v-else-if="!store.playlists.length" class="nav-empty">{{ store.needsAuthorization ? '登录后同步' : '暂无收藏' }}</span>
         </div>
       </nav>
-      <div class="sidebar-bottom"><span class="mode-indicator"></span>{{ store.mode === 'demo' ? '本地演示' : store.authenticated ? '网易云已连接' : '等待网易云授权' }}</div>
     </aside>
 
     <div class="main-shell">
@@ -118,23 +109,17 @@ onBeforeUnmount(() => {
         </button>
         <div v-if="accountOpen" ref="accountPanel" class="account-panel glass">
           <div class="account-title"><Settings2 :size="18" /><strong>账号与设置</strong></div>
-          <div class="mode-choice" aria-label="音乐来源">
-            <button :class="{ active: store.mode === 'demo' }" :aria-pressed="store.mode === 'demo'" @click="selectMode('demo')"><Headphones :size="15" />演示</button>
-            <button :class="{ active: store.mode === 'live' }" :aria-pressed="store.mode === 'live'" @click="selectMode('live')"><ArrowDownUp :size="15" />网易云</button>
+          <p class="account-status" role="status">{{ store.session.status === 'ready' ? '已连接网易云音乐' : store.accountBusy ? '正在生成二维码…' : qrImage ? '请用手机网易云音乐 App 扫描下方二维码' : store.session.status === 'authorizing' || store.session.status === 'expired' ? '授权已过期，请重新生成二维码' : '扫码连接你的网易云账号' }}</p>
+          <div v-if="qrImage" class="account-qr">
+            <img :src="qrImage" alt="网易云音乐登录二维码" width="184" height="184" />
+            <small>请在 {{ qrTime }} 内扫码</small>
           </div>
-          <template v-if="store.mode === 'live'">
-            <p class="account-status" role="status">{{ store.session.status === 'ready' ? '已连接网易云音乐' : store.accountBusy ? '正在生成二维码…' : qrImage ? '请用手机网易云音乐 App 扫描下方二维码' : store.session.status === 'authorizing' || store.session.status === 'expired' ? '授权已过期，请重新生成二维码' : '扫码连接你的网易云账号' }}</p>
-            <div v-if="qrImage" class="account-qr">
-              <img :src="qrImage" alt="网易云音乐登录二维码" width="184" height="184" />
-              <small>请在 {{ qrTime }} 内扫码</small>
-            </div>
-            <button v-if="store.session.status !== 'ready'" class="secondary-button qr-action" :disabled="store.accountBusy" @click="store.connect">
-              <RefreshCw v-if="store.session.authorization || store.session.status === 'expired'" :size="16" /><LogIn v-else :size="16" />
-              {{ store.accountBusy ? '正在生成…' : store.session.authorization || store.session.status === 'expired' ? '换一张二维码' : '网易云扫码授权' }}
-            </button>
-            <button v-else class="secondary-button" :disabled="store.accountBusy" @click="store.disconnect">退出登录</button>
-            <p v-if="store.accountError" class="account-error" role="alert">{{ store.accountError }}</p>
-          </template>
+          <button v-if="store.session.status !== 'ready'" class="secondary-button qr-action" :disabled="store.accountBusy" @click="store.connect">
+            <RefreshCw v-if="store.session.authorization || store.session.status === 'expired'" :size="16" /><LogIn v-else :size="16" />
+            {{ store.accountBusy ? '正在生成…' : store.session.authorization || store.session.status === 'expired' ? '换一张二维码' : '网易云扫码授权' }}
+          </button>
+          <button v-else class="secondary-button" :disabled="store.accountBusy" @click="store.disconnect">退出登录</button>
+          <p v-if="store.accountError" class="account-error" role="alert">{{ store.accountError }}</p>
           <label class="setting"><span>降低透明度</span><input type="checkbox" :checked="store.preferences.opaque" @change="store.setPreference('opaque', ($event.target as HTMLInputElement).checked)" /></label>
           <label class="setting"><span>减少动效</span><input type="checkbox" :checked="store.preferences.reducedMotion" @change="store.setPreference('reducedMotion', ($event.target as HTMLInputElement).checked)" /></label>
         </div>

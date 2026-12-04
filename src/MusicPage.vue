@@ -47,7 +47,7 @@ async function load(force = false) {
     data.value = loaded
   } catch (error) {
     if (id !== request) return
-    if (error instanceof ApiError && error.code === 'AUTH' && store.mode === 'live') store.expire()
+    if (error instanceof ApiError && error.code === 'AUTH') store.expire()
     else failure.value = error instanceof Error ? error.message : '曲目加载失败'
   } finally {
     if (id === request) loading.value = false
@@ -55,7 +55,7 @@ async function load(force = false) {
 }
 
 watch(() => route.fullPath, () => { document.getElementById('main')?.scrollTo(0, 0) })
-watch([target, () => store.mode, () => store.authenticated, () => store.likesRevision], () => void load(), { immediate: true })
+watch([target, () => store.authenticated, () => store.likesRevision], () => void load(), { immediate: true })
 onBeforeUnmount(() => { request++ })
 
 function playAll() {
@@ -76,8 +76,8 @@ function playAll() {
         <div class="hero-art"></div>
         <div class="hero-content">
           <span class="hero-label"><Waves :size="16" /> 每日歌单</span>
-          <h2>{{ store.mode === 'demo' ? '沿着海岸线' : '每日推荐歌曲' }}</h2>
-          <p>{{ store.mode === 'demo' ? '让温柔的旋律，陪你慢慢进入今天' : '来自网易云音乐的当日个性化推荐' }}</p>
+          <h2>每日推荐歌曲</h2>
+          <p>来自网易云音乐的当日个性化推荐</p>
           <button class="primary-button" :disabled="!canPlay || store.playerBusy" @click="playAll"><Play :size="16" fill="currentColor" />播放全部</button>
         </div>
       </div>

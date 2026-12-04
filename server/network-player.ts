@@ -132,6 +132,10 @@ export class NetworkPlayer {
           this.order.append(added.length)
           break
         }
+        case 'select': {
+          if (this.state.queue[action.index]) await this.play(this.state.queue, action.index)
+          break
+        }
         case 'next': {
           const next = this.order.advance(this.state.index)
           if (next >= 0) await this.play(this.state.queue, next)
