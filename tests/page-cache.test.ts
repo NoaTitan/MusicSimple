@@ -34,6 +34,18 @@ test('concurrent navigation shares a request and a previous session cannot refil
   assert.deepEqual(cache.read('playlists/a'), { data: 'new account', fresh: true })
 })
 
+test('deleting a page forces a new request and an in-flight request cannot refill it', async () => {
+  const cache = new PageCache<string>()
+  let finish!: (value: string) => void
+  const pending = new Promise<string>(resolve => { finish = resolve })
+  const stale = cache.load('favorites', () => pending)
+  cache.delete('favorites')
+  assert.equal(await cache.load('favorites', async () => 'fresh'), 'fresh')
+  finish('stale')
+  await stale
+  assert.deepEqual(cache.read('favorites'), { data: 'fresh', fresh: true })
+})
+
 test('refresh failures preserve the last success and a first-time failure remains retryable', async () => {
   const cache = new PageCache<string[]>()
   const offline = async () => { throw new Error('offline') }

@@ -123,7 +123,7 @@ onBeforeUnmount(() => {
             <button :class="{ active: store.mode === 'live' }" :aria-pressed="store.mode === 'live'" @click="selectMode('live')"><ArrowDownUp :size="15" />网易云</button>
           </div>
           <template v-if="store.mode === 'live'">
-            <p class="account-status" role="status">{{ store.session.status === 'ready' ? '已连接网易云音乐' : store.accountBusy ? '正在生成二维码…' : qrImage ? '请用手机网易云音乐 App 扫描下方二维码。' : store.session.status === 'authorizing' || store.session.status === 'expired' ? '授权已过期，请重新生成二维码。' : '扫码连接你的网易云账号。' }}</p>
+            <p class="account-status" role="status">{{ store.session.status === 'ready' ? '已连接网易云音乐' : store.accountBusy ? '正在生成二维码…' : qrImage ? '请用手机网易云音乐 App 扫描下方二维码' : store.session.status === 'authorizing' || store.session.status === 'expired' ? '授权已过期，请重新生成二维码' : '扫码连接你的网易云账号' }}</p>
             <div v-if="qrImage" class="account-qr">
               <img :src="qrImage" alt="网易云音乐登录二维码" width="184" height="184" />
               <small>请在 {{ qrTime }} 内扫码</small>
@@ -132,7 +132,7 @@ onBeforeUnmount(() => {
               <RefreshCw v-if="store.session.authorization || store.session.status === 'expired'" :size="16" /><LogIn v-else :size="16" />
               {{ store.accountBusy ? '正在生成…' : store.session.authorization || store.session.status === 'expired' ? '换一张二维码' : '网易云扫码授权' }}
             </button>
-            <button v-else class="secondary-button" :disabled="store.accountBusy" @click="store.disconnect">退出网易云</button>
+            <button v-else class="secondary-button" :disabled="store.accountBusy" @click="store.disconnect">退出登录</button>
             <p v-if="store.accountError" class="account-error" role="alert">{{ store.accountError }}</p>
           </template>
           <label class="setting"><span>降低透明度</span><input type="checkbox" :checked="store.preferences.opaque" @change="store.setPreference('opaque', ($event.target as HTMLInputElement).checked)" /></label>

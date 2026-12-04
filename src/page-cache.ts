@@ -35,6 +35,11 @@ export class PageCache<T> {
     return request
   }
 
+  delete(key: string) {
+    this.entries.delete(key)
+    this.pending.delete(key)
+  }
+
   clear() {
     this.entries.clear()
     this.pending.clear()

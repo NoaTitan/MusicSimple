@@ -1,11 +1,17 @@
-import type { Playback, PlayerAction, Song } from '../shared/music.ts'
+import type { Playback, PlayerAction, PlayMode, Song } from '../shared/music.ts'
 import { emptyPlayback } from '../shared/music.ts'
-import { Mpv } from './mpv.ts'
-import { playableTracks } from './player.ts'
+import { Mpv, type MpvEvent } from './mpv.ts'
+import { playableTracks, PlayOrder, startIndex } from './player.ts'
 
 export interface SoundSource {
   url: string
   trial?: { start: number; end: number }
+}
+
+export interface PlayerTransport {
+  readonly started: boolean
+  send(command: (string | number | boolean)[]): Promise<unknown>
+  close(): void
 }
 
 export class NetworkPlayer {
@@ -14,38 +20,53 @@ export class NetworkPlayer {
   private playbackChange = 0
   private tail: Promise<unknown> = Promise.resolve()
   private resolveSource: (id: string) => Promise<SoundSource>
-  private mpv = new Mpv(event => {
-    if (event.event === 'file-loaded') this.state.buffering = false
+  private mpv: PlayerTransport
+  private order: PlayOrder
+
+  constructor(
+    resolveSource: (id: string) => Promise<SoundSource>,
+    createMpv: (event: (event: MpvEvent) => void) => PlayerTransport = event => new Mpv(event),
+    mode: PlayMode = 'loop',
+  ) {
+    this.resolveSource = resolveSource
+    this.mpv = createMpv(event => this.onEvent(event))
+    this.order = new PlayOrder(mode)
+    this.state.mode = mode
+  }
+
+  setPlayMode(mode: PlayMode) {
+    this.order.setMode(mode, this.state.index)
+    this.apply({ mode })
+  }
+
+  private apply(patch: Partial<Playback>) {
+    this.state = { ...this.state, ...patch }
+  }
+
+  private onEvent(event: MpvEvent) {
+    if (event.event === 'file-loaded') this.apply({ buffering: false })
     if (event.event !== 'end-file') return
     if (event.reason === 'error') {
-      this.state.playing = false
-      this.state.buffering = false
-      this.state.error = '网易云音源未能播放，请重试或切歌。'
+      this.apply({ playing: false, buffering: false, error: '网易云音源未能播放，请重试或切歌' })
     }
     if (event.reason === 'eof') {
       const change = this.playbackChange
       void this.run(async () => {
         if (change !== this.playbackChange) return
-        if (this.state.index + 1 < this.state.queue.length) await this.play(this.state.queue, this.state.index + 1)
-        else {
-          this.state.playing = false
-          this.state.buffering = false
-          this.state.position = this.state.duration
-        }
+        const next = this.order.advance(this.state.index)
+        if (next >= 0) await this.play(this.state.queue, next)
+        else this.apply({ playing: false, buffering: false, position: this.state.duration })
       }).catch(() => {
-        this.state.playing = false
-        this.state.buffering = false
-        this.state.error = '下一首没有可用音源。'
+        this.apply({ playing: false, buffering: false, error: '下一首没有可用音源' })
       })
     }
-  })
-
-  constructor(resolveSource: (id: string) => Promise<SoundSource>) { this.resolveSource = resolveSource }
+  }
 
   reset() {
     ++this.playbackChange
     this.mpv.close()
-    this.state = { ...emptyPlayback(), volume: this.state.volume }
+    this.state = { ...emptyPlayback(), mode: this.order.current }
+    this.order.reset(0)
     this.source = undefined
   }
 
@@ -62,21 +83,17 @@ export class NetworkPlayer {
     const source = await this.resolveSource(song.id)
     if (change !== this.playbackChange) return
     const options = source.trial ? `start=${source.trial.start},end=${source.trial.end}` : ''
-    await this.mpv.send(['set_property', 'volume', this.state.volume])
-    if (change !== this.playbackChange) return
     const duration = source.trial ? source.trial.end - source.trial.start : song.duration
     this.source = source
     this.state = {
       song: source.trial ? { ...song, availability: 'preview' } : song,
-      queue, index, position: 0, duration, playing: true, buffering: true,
-      volume: this.state.volume, sampledAt: Date.now(),
+      queue, index, position: 0, duration, mode: this.order.current, playing: true, buffering: true, sampledAt: Date.now(),
     }
     try {
       await this.mpv.send(['loadfile', source.url, 'replace', -1, options])
       await this.mpv.send(['set_property', 'pause', false])
     } catch (error) {
-      this.state.playing = false
-      this.state.buffering = false
+      this.apply({ playing: false, buffering: false })
       throw error
     }
   }
@@ -88,53 +105,64 @@ export class NetworkPlayer {
     const [position, duration, pause, waiting] = await Promise.all(inputs.map(name =>
       this.mpv.send(['get_property', name]).catch(() => undefined),
     ))
-    if (current !== this.state) return { ...this.state }
+    if (current !== this.state) return { ...this.state, sampledAt: Date.now() }
     const offset = this.source?.trial?.start ?? 0
-    if (typeof position === 'number') current.position = Math.max(0, Math.min(current.duration || Infinity, position - offset))
-    if (typeof duration === 'number' && !this.source?.trial) current.duration = duration
-    if (position !== undefined && typeof pause === 'boolean') current.playing = !pause
-    return { ...current, buffering: waiting === true, sampledAt: Date.now() }
+    const next: Playback = { ...current, buffering: waiting === true, sampledAt: Date.now() }
+    if (typeof position === 'number') next.position = Math.max(0, Math.min(current.duration || Infinity, position - offset))
+    if (typeof duration === 'number' && !this.source?.trial) next.duration = duration
+    if (position !== undefined && typeof pause === 'boolean') next.playing = !pause
+    this.state = next
+    return next
   }
 
   act(action: PlayerAction, catalog: Map<string, Song>, snapshot: boolean) {
     return this.run(async () => {
-      this.state.error = undefined
+      this.apply({ error: undefined })
       switch (action.type) {
         case 'play':
-        case 'play-all':
-          await this.play(playableTracks(action.ids, catalog), 0)
+        case 'play-all': {
+          const queue = playableTracks(action.ids, catalog)
+          this.order.reset(queue.length)
+          await this.play(queue, startIndex(queue, action.start))
           break
-        case 'enqueue':
-          this.state.queue = [...this.state.queue, ...playableTracks(action.ids, catalog)]
+        }
+        case 'enqueue': {
+          const added = playableTracks(action.ids, catalog)
+          this.apply({ queue: [...this.state.queue, ...added] })
+          this.order.append(added.length)
           break
-        case 'next':
-          await this.play(this.state.queue, this.state.index + 1)
+        }
+        case 'next': {
+          const next = this.order.advance(this.state.index)
+          if (next >= 0) await this.play(this.state.queue, next)
           break
-        case 'previous':
-          await this.play(this.state.queue, Math.max(0, this.state.index - 1))
+        }
+        case 'previous': {
+          const previous = this.order.rewind(this.state.index)
+          if (previous >= 0) await this.play(this.state.queue, previous)
+          break
+        }
+        case 'mode':
+          this.setPlayMode(action.mode)
           break
         case 'pause':
           if (this.mpv.started && this.state.song) await this.mpv.send(['set_property', 'pause', true])
-          this.state.playing = false
+          this.apply({ playing: false })
           break
         case 'resume':
           if (!this.state.song || this.state.position >= this.state.duration || !this.mpv.started) {
             await this.play(this.state.queue, Math.max(0, this.state.index))
           } else {
             await this.mpv.send(['set_property', 'pause', false])
-            this.state.playing = true
+            this.apply({ playing: true })
           }
           break
         case 'seek':
           if (this.mpv.started && this.state.song) {
             const position = Math.min(action.position, this.state.duration || action.position)
             await this.mpv.send(['seek', position + (this.source?.trial?.start ?? 0), 'absolute+exact'])
-            this.state.position = position
+            this.apply({ position })
           }
-          break
-        case 'volume':
-          if (this.mpv.started) await this.mpv.send(['set_property', 'volume', action.volume])
-          this.state.volume = action.volume
           break
       }
       return snapshot ? this.read() : { ok: true }

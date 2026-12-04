@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AudioLines, ListPlus, Play } from 'lucide-vue-next'
+import { AudioLines, Heart, ListPlus, Play } from 'lucide-vue-next'
 import CoverArt from './CoverArt.vue'
 import { useMusic } from './store'
 import type { Song } from '../shared/music'
@@ -51,6 +51,11 @@ onBeforeUnmount(() => {
 function time(value: number) {
   return value > 0 ? `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, '0')}` : '—'
 }
+
+function playFrom(song: Song) {
+  const ids = props.songs.filter(item => item.availability !== 'unavailable').map(item => item.id)
+  if (ids.length) void store.act({ type: 'play', ids, start: song.id }, song)
+}
 </script>
 
 <template>
@@ -67,17 +72,18 @@ function time(value: number) {
           <template v-else>{{ String(start + index + 1).padStart(2, '0') }}</template>
         </span>
         <div class="track-title-cell" role="cell">
-          <button class="track-title-button" :aria-label="'播放 ' + song.title" :disabled="song.availability === 'unavailable'" @click="store.act({ type: 'play', ids: [song.id] }, song)">
+          <button class="track-title-button" :aria-label="'播放 ' + song.title" :disabled="song.availability === 'unavailable'" @click="playFrom(song)">
             <CoverArt :artwork="song.artwork" />
             <span class="track-text"><strong>{{ song.title }}</strong><small>{{ song.artist }}</small></span>
           </button>
           <small v-if="song.availability === 'preview'" class="availability">试听</small>
-          <small v-if="song.availability === 'unavailable'" class="availability" title="网易云当前未提供该版本的播放。可搜索同名歌曲的其他版本。">当前版本不可播</small>
+          <small v-if="song.availability === 'unavailable'" class="availability" title="网易云当前未提供该版本的播放，可搜索同名歌曲的其他版本">当前版本不可播</small>
         </div>
         <span class="track-album" role="cell">{{ song.album }}</span>
         <span class="track-time" role="cell">{{ time(song.duration) }}</span>
         <div class="track-actions" role="cell">
-          <button class="icon-button row-play" tabindex="-1" :aria-label="'开始播放 ' + song.title" :disabled="song.availability === 'unavailable'" @click="store.act({ type: 'play', ids: [song.id] }, song)"><Play :size="15" /></button>
+          <button class="icon-button row-play" tabindex="-1" :aria-label="'开始播放 ' + song.title" :disabled="song.availability === 'unavailable'" @click="playFrom(song)"><Play :size="15" /></button>
+          <button v-if="store.mode === 'live' && store.authenticated" class="icon-button like-button" :aria-pressed="store.liked.has(song.id)" :aria-label="(store.liked.has(song.id) ? '取消喜欢 ' : '喜欢 ') + song.title" @click="store.setLiked(song.id, !store.liked.has(song.id))"><Heart :size="17" :fill="store.liked.has(song.id) ? 'currentColor' : 'none'" /></button>
           <button class="icon-button" :aria-label="'加入队列 ' + song.title" :disabled="song.availability === 'unavailable'" @click="store.act({ type: 'enqueue', ids: [song.id] })"><ListPlus :size="17" /></button>
         </div>
       </div>

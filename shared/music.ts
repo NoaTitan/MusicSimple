@@ -1,4 +1,5 @@
 export type Mode = 'demo' | 'live'
+export type PlayMode = 'loop' | 'shuffle'
 export type Availability = 'available' | 'preview' | 'unavailable' | 'unknown'
 
 export interface Artwork {
@@ -47,7 +48,7 @@ export interface Playback {
   index: number
   position: number
   duration: number
-  volume: number
+  mode: PlayMode
   playing: boolean
   buffering?: boolean
   sampledAt: number
@@ -55,12 +56,13 @@ export interface Playback {
 }
 
 export type PlayerAction =
-  | { type: 'play' | 'enqueue' | 'play-all'; ids: string[] }
+  | { type: 'play' | 'play-all'; ids: string[]; start?: string }
+  | { type: 'enqueue'; ids: string[] }
   | { type: 'seek'; position: number }
-  | { type: 'volume'; volume: number }
+  | { type: 'mode'; mode: PlayMode }
   | { type: 'pause' | 'resume' | 'next' | 'previous' }
 
 export const emptyPlayback = (): Playback => ({
   song: null, queue: [], index: -1, position: 0, duration: 0,
-  volume: 65, playing: false, sampledAt: Date.now(),
+  mode: 'loop', playing: false, sampledAt: Date.now(),
 })

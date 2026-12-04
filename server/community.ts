@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import QRCode from 'qrcode'
-import type { PlayerAction, Playlist, PlaylistDetail, Session, Song, TrackList } from '../shared/music.ts'
+import type { PlayerAction, PlayMode, Playlist, PlaylistDetail, Session, Song, TrackList } from '../shared/music.ts'
 import { NetworkPlayer, type SoundSource } from './network-player.ts'
 import { ServiceError } from './player.ts'
 import { communitySessionFile } from './session-file.ts'
@@ -49,6 +49,10 @@ export function sessionCookie(result: Result) {
   return values.has('MUSIC_U') ? [...values].map(([key, value]) => key + '=' + value).join('; ') : ''
 }
 
+export function likeParams(id: string, uid: string, liked: boolean) {
+  return { id, uid, like: liked ? 'true' : 'false' } as const
+}
+
 export function communitySong(value: unknown, suppliedRights?: unknown): Song | undefined {
   const song = record(value)
   const id = idOf(song.id)
@@ -91,8 +95,8 @@ function playlistItem(value: unknown): Playlist | undefined {
 
 function errorFor(code: unknown) {
   return code === 301 || code === 401
-    ? new ServiceError(401, 'AUTH', '网易云登录已失效，请重新扫码。')
-    : new ServiceError(502, 'UPSTREAM', '网易云请求暂时失败，请稍后重试。')
+    ? new ServiceError(401, 'AUTH', '网易云登录已失效，请重新扫码')
+    : new ServiceError(502, 'UPSTREAM', '网易云请求暂时失败，请稍后重试')
 }
 
 export class CommunityMusic {
@@ -199,7 +203,7 @@ export class CommunityMusic {
     const code = record(result.body).code
     if (code === 803) {
       const cookie = sessionCookie(result)
-      if (!cookie) throw new ServiceError(502, 'AUTH_REPLY', '网易云已确认扫码，暂未返回有效登录状态。请重新生成二维码。')
+      if (!cookie) throw new ServiceError(502, 'AUTH_REPLY', '网易云已确认扫码，暂未返回有效登录状态，请重新生成二维码')
       this.cookie = cookie
       this.qr = undefined
       const account = await this.profile()
@@ -240,7 +244,7 @@ export class CommunityMusic {
   async logout(): Promise<Session> {
     await this.restore()
     try { await this.updateSavedSession() }
-    catch { throw new ServiceError(500, 'SESSION_STORE', '无法删除本机的登录记录，请重试。') }
+    catch { throw new ServiceError(500, 'SESSION_STORE', '无法删除本机的登录记录，请重试') }
     this.resetSession(false)
     return { status: 'signed-out' }
   }
@@ -276,11 +280,23 @@ export class CommunityMusic {
     return this.tracks(songs)
   }
 
-  async favorite() {
+  async likedIds() {
     const account = await this.requireAccount()
-    const ids = list((await this.data('likelist', { uid: account.id })).ids).map(idOf).filter((id): id is string => Boolean(id))
-    return this.details(ids)
+    return list((await this.data('likelist', { uid: account.id })).ids).map(idOf).filter((id): id is string => Boolean(id))
   }
+
+  async favorite() {
+    return this.details(await this.likedIds())
+  }
+
+  async setLiked(id: string, liked: boolean) {
+    const account = await this.requireAccount()
+    if (!idOf(id)) throw new ServiceError(400, 'INVALID_INPUT', '曲目编号无效')
+    await this.data('song_like', likeParams(id, account.id, liked))
+    return { id, liked }
+  }
+
+  setPlayMode(mode: PlayMode) { this.player.setPlayMode(mode) }
 
   async collected() {
     const account = await this.requireAccount()
@@ -303,11 +319,11 @@ export class CommunityMusic {
 
   async playlist(id: string): Promise<PlaylistDetail> {
     await this.requireAccount()
-    if (!idOf(id)) throw new ServiceError(400, 'INVALID_INPUT', '歌单编号无效。')
+    if (!idOf(id)) throw new ServiceError(400, 'INVALID_INPUT', '歌单编号无效')
     const result = await this.data('playlist_detail', { id })
     const raw = record(result.playlist)
     const playlist = playlistItem(raw)
-    if (!playlist) throw new ServiceError(404, 'NOT_FOUND', '找不到这个歌单。')
+    if (!playlist) throw new ServiceError(404, 'NOT_FOUND', '找不到这个歌单')
     const ids = list(raw.trackIds).map(value => idOf(record(value).id)).filter((item): item is string => Boolean(item))
     const details = ids.length
       ? await this.details(ids, playlist.count)
@@ -327,11 +343,11 @@ export class CommunityMusic {
   private async resolveSound(id: string) {
     await this.requireAccount()
     const song = this.catalog.get(id)
-    if (!song || song.availability === 'unavailable') throw new ServiceError(422, 'NO_AUDIO', '这首曲目暂无可播放的网易云音源。')
+    if (!song || song.availability === 'unavailable') throw new ServiceError(422, 'NO_AUDIO', '这首曲目暂无可播放的网易云音源')
     const reply = await this.data('song_url', { id, br: 128000 })
     const entry = list(reply.data).find(item => idOf(record(item).id) === id)
     const audio = communitySource(entry)
-    if (!audio) throw new ServiceError(422, 'NO_AUDIO', '网易云未向当前账号提供这个版本的可用音源。')
+    if (!audio) throw new ServiceError(422, 'NO_AUDIO', '网易云未向当前账号提供这个版本的可用音源')
     return audio
   }
 

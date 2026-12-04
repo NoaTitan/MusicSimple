@@ -21,13 +21,13 @@ try {
       .then(response => response.ok ? response.json() : null)
       .catch(() => null)
     if (running?.app === 'cloud-music-simple') {
-      console.log(`CloudMusicSimple 已在运行。打开 ${playerOrigin}/ 即可使用。`)
+      console.log(`CloudMusicSimple 已在运行，打开 ${playerOrigin}/ 即可使用`)
     } else {
-      console.error(`网页端口 ${playerPort} 已被其他程序占用。请关闭占用端口的程序后重试。`)
+      console.error(`网页端口 ${playerPort} 已被其他程序占用，请关闭占用端口的程序后重试`)
       process.exitCode = 1
     }
   } else {
-    console.error(`启动失败。\n${error?.message ?? error}`)
+    console.error(`启动失败\n${error?.message ?? error}`)
     process.exitCode = 1
   }
 }

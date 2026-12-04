@@ -48,14 +48,14 @@ async function load(force = false) {
   } catch (error) {
     if (id !== request) return
     if (error instanceof ApiError && error.code === 'AUTH' && store.mode === 'live') store.expire()
-    else failure.value = error instanceof Error ? error.message : '曲目加载失败。'
+    else failure.value = error instanceof Error ? error.message : '曲目加载失败'
   } finally {
     if (id === request) loading.value = false
   }
 }
 
 watch(() => route.fullPath, () => { document.getElementById('main')?.scrollTo(0, 0) })
-watch([target, () => store.mode, () => store.authenticated], () => void load(), { immediate: true })
+watch([target, () => store.mode, () => store.authenticated, () => store.likesRevision], () => void load(), { immediate: true })
 onBeforeUnmount(() => { request++ })
 
 function playAll() {
@@ -70,14 +70,14 @@ function playAll() {
       <div class="page-intro">
         <div class="date"><CalendarDays :size="15" />{{ displayedDate }}</div>
         <h1>{{ heading }}</h1>
-        <p>今天，从喜欢的声音开始。</p>
+        <p>今天，从喜欢的声音开始</p>
       </div>
       <div class="hero">
         <div class="hero-art"></div>
         <div class="hero-content">
           <span class="hero-label"><Waves :size="16" /> 每日歌单</span>
           <h2>{{ store.mode === 'demo' ? '沿着海岸线' : '每日推荐歌曲' }}</h2>
-          <p>{{ store.mode === 'demo' ? '让温柔的旋律，陪你慢慢进入今天。' : '来自网易云音乐的当日个性化推荐。' }}</p>
+          <p>{{ store.mode === 'demo' ? '让温柔的旋律，陪你慢慢进入今天' : '来自网易云音乐的当日个性化推荐' }}</p>
           <button class="primary-button" :disabled="!canPlay || store.playerBusy" @click="playAll"><Play :size="16" fill="currentColor" />播放全部</button>
         </div>
       </div>
@@ -103,17 +103,17 @@ function playAll() {
           <button v-if="target && store.authenticated" class="icon-button refresh-button" :aria-label="page === 'daily' ? '刷新今日曲目' : '刷新曲目'" :disabled="loading" @click="load(true)"><RotateCcw :size="17" /></button>
         </div>
       </div>
-      <div v-if="store.needsAuthorization" class="empty-state"><Disc3 :size="25" /><strong>等待网易云授权</strong><span>在右上角打开账号面板，扫码后读取音乐。</span></div>
+      <div v-if="store.needsAuthorization" class="empty-state"><Disc3 :size="25" /><strong>等待网易云授权</strong><span>在右上角打开账号面板，扫码后读取音乐</span></div>
       <div v-else-if="loading && !data" class="empty-state" role="status"><span class="spinner"></span><span>正在加载曲目…</span></div>
       <div v-else-if="failure && !data" class="empty-state" role="alert"><strong>{{ failure }}</strong><button class="secondary-button" @click="load(true)">重试</button></div>
       <template v-else>
-        <div v-if="failure" class="notice" role="status">刷新失败，正在显示上次加载的内容。{{ failure }}</div>
-        <div v-if="result.incomplete" class="notice" role="status">当前已加载 {{ result.songs.length }} 首{{ result.total !== undefined ? '，共 ' + result.total + ' 首' : '' }}。网易云返回的列表可能不完整。</div>
+        <div v-if="failure" class="notice" role="status">刷新失败，正在显示上次加载的内容{{ failure }}</div>
+        <div v-if="result.incomplete" class="notice" role="status">当前已加载 {{ result.songs.length }} 首{{ result.total !== undefined ? '，共 ' + result.total + ' 首' : '' }}，网易云返回的列表可能不完整</div>
         <TrackList v-if="result.songs.length" :songs="result.songs" />
         <div v-else class="empty-state">
           <Search v-if="page === 'search'" :size="24" /><ListMusic v-else :size="24" />
           <strong>{{ page === 'search' ? (query ? '没有找到匹配的歌曲' : '搜索你想听的歌') : '列表暂时没有曲目' }}</strong>
-          <span v-if="page === 'search'">{{ query ? '试试其他歌名或歌手。' : '在顶部输入歌名或歌手。' }}</span>
+          <span v-if="page === 'search'">{{ query ? '试试其他歌名或歌手' : '在顶部输入歌名或歌手' }}</span>
         </div>
       </template>
     </section>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ListMusic, LoaderCircle, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-vue-next'
+import { Heart, ListMusic, LoaderCircle, Pause, Play, Repeat, Shuffle, SkipBack, SkipForward, X } from 'lucide-vue-next'
 import CoverArt from './CoverArt.vue'
 import { useMusic } from './store'
 
@@ -10,12 +10,10 @@ const queueOpen = ref(false)
 const autoplayBlocked = ref(false)
 const buffering = ref(false)
 const seek = ref<number>()
-const volumeDraft = ref<number>()
 const clock = ref(Date.now())
 const song = computed(() => store.playback.song)
 const displayedSong = computed(() => store.pendingSong ?? song.value)
 const loadingSound = computed(() => Boolean(store.pendingSong) || store.playback.buffering === true || buffering.value)
-const volume = computed(() => volumeDraft.value ?? store.preferences.volume)
 const active = computed(() => store.playback.playing && !autoplayBlocked.value)
 const position = computed(() => {
   if (store.pendingSong) return 0
@@ -23,12 +21,9 @@ const position = computed(() => {
   const elapsed = active.value && !loadingSound.value ? Math.max(0, clock.value - p.sampledAt) / 1000 : 0
   return Math.min(p.duration, seek.value ?? (p.position + elapsed))
 })
-const colors = ['#87b0bc', '#bbaac7', '#839cc7', '#c9a66c', '#99bca5', '#80bbd1', '#c7a282', '#93bdae', '#cf9e84']
-const playerTint = computed(() => {
-  const image = displayedSong.value?.artwork?.url
-  return image ? { '--player-image': `url("${image}")` } : { '--player-tint': colors[(displayedSong.value?.artwork?.tile ?? 0) % colors.length] }
-})
 const time = (value: number) => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, '0')}`
+const liked = computed(() => Boolean(displayedSong.value && store.liked.has(displayedSong.value.id)))
+const shuffled = computed(() => store.playback.mode === 'shuffle')
 let timer: number | undefined
 
 async function syncAudio(force = false) {
@@ -39,7 +34,6 @@ async function syncAudio(force = false) {
     buffering.value = false
     return
   }
-  el.volume = volume.value / 100
   if (el.getAttribute('src') !== p.song.audio) {
     el.src = p.song.audio
     autoplayBlocked.value = false
@@ -74,17 +68,7 @@ function changePosition() {
   if (store.mode === 'demo') void syncAudio(true)
 }
 
-function previewVolume(value: number) {
-  volumeDraft.value = value
-  if (store.mode === 'demo' && audio.value) audio.value.volume = value / 100
-}
-
-function changeVolume(value: number) {
-  store.setVolume(value)
-  volumeDraft.value = undefined
-}
-
-watch(() => [store.playback, store.preferences.volume, store.mode], async () => {
+watch(() => [store.playback, store.mode], async () => {
   await nextTick()
   await syncAudio()
 })
@@ -95,19 +79,19 @@ onBeforeUnmount(() => window.clearInterval(timer))
 <template>
   <audio ref="audio" preload="auto" @loadedmetadata="syncAudio()" @ended="store.readPlayback()"
     @waiting="buffering = active" @playing="buffering = false" @pause="buffering = false"
-    @error="buffering = false; store.playerError = '本地音频加载失败，请重试。'"></audio>
+    @error="buffering = false; store.playerError = '本地音频加载失败，请重试'"></audio>
   <div v-if="queueOpen" class="queue-panel glass" role="region" aria-label="播放队列">
     <div class="queue-title"><strong>播放队列 <small>{{ store.playback.queue.length }} 首</small></strong><button class="icon-button" aria-label="关闭队列" @click="queueOpen = false"><X :size="18" /></button></div>
-    <p v-if="!store.playback.queue.length" class="queue-empty">播放歌曲或把它加入队列。</p>
+    <p v-if="!store.playback.queue.length" class="queue-empty">播放歌曲或把它加入队列</p>
     <ol v-else><li v-for="(track, index) in store.playback.queue" :key="track.id + '-' + index" :class="{ current: index === store.playback.index }"><CoverArt :artwork="track.artwork" /><span><strong>{{ track.title }}</strong><small>{{ track.artist }}</small></span><span v-if="index === store.playback.index" class="queue-status">当前</span></li></ol>
   </div>
   <div class="player-wrapper">
-    <div v-if="store.playerError || autoplayBlocked" class="player-notice" role="status">
-      {{ store.playerError || '浏览器需要一次点击才能恢复音频。' }}
+    <div v-if="store.playerError || store.likeError || autoplayBlocked" class="player-notice" role="status">
+      {{ store.playerError || store.likeError || '浏览器需要一次点击才能恢复音频' }}
       <button v-if="autoplayBlocked" class="text-button" @click="togglePlayback">继续播放</button>
-      <button v-else class="icon-button" aria-label="关闭播放提示" @click="store.playerError = ''"><X :size="16" /></button>
+      <button v-else class="icon-button" aria-label="关闭提示" @click="store.playerError = ''; store.likeError = ''"><X :size="16" /></button>
     </div>
-    <footer class="player glass" :style="playerTint" aria-label="音乐播放器">
+    <footer class="player glass" aria-label="音乐播放器">
       <div class="now-playing">
         <CoverArt :artwork="displayedSong?.artwork" />
         <div><strong>{{ displayedSong?.title ?? '暂无播放' }}</strong>
@@ -121,7 +105,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
           <button class="round-play" :aria-label="loadingSound ? '正在加载音源' : active ? '暂停' : '播放'" :disabled="(!song && !loadingSound) || store.playerBusy" @click="togglePlayback">
             <LoaderCircle v-if="loadingSound" :size="20" class="player-spinner" /><Pause v-else-if="active" :size="20" fill="currentColor" /><Play v-else :size="19" fill="currentColor" />
           </button>
-          <button class="icon-button" aria-label="下一首" :disabled="store.playback.index + 1 >= store.playback.queue.length || store.playerBusy" @click="store.act({ type: 'next' })"><SkipForward :size="19" fill="currentColor" /></button>
+          <button class="icon-button" aria-label="下一首" :disabled="!store.playback.queue.length || store.playerBusy" @click="store.act({ type: 'next' })"><SkipForward :size="19" fill="currentColor" /></button>
         </div>
         <div class="timeline">
           <span>{{ time(position) }}</span>
@@ -132,9 +116,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
         </div>
       </div>
       <div class="player-actions">
-        <button class="icon-button" :aria-label="volume ? '静音' : '取消静音'" @click="changeVolume(volume ? 0 : 65)"><Volume2 v-if="volume" :size="18" /><VolumeX v-else :size="18" /></button>
-        <input aria-label="音量" class="volume-range" type="range" min="0" max="100" :value="volume" :style="{ '--range': volume + '%' }"
-          @input="previewVolume(Number(($event.target as HTMLInputElement).value))" @change="changeVolume(Number(($event.target as HTMLInputElement).value))" />
+        <button v-if="displayedSong && store.mode === 'live' && store.authenticated" class="icon-button like-button" :aria-pressed="liked" :aria-label="(liked ? '取消喜欢 ' : '喜欢 ') + displayedSong.title" @click="store.setLiked(displayedSong.id, !liked)"><Heart :size="17" :fill="liked ? 'currentColor' : 'none'" /></button>
+        <button class="icon-button mode-button" :aria-label="shuffled ? '播放模式：随机播放' : '播放模式：列表循环'" @click="store.act({ type: 'mode', mode: shuffled ? 'loop' : 'shuffle' })"><Shuffle v-if="shuffled" :size="20" /><Repeat v-else :size="20" /></button>
         <button class="icon-button queue-button" :aria-pressed="queueOpen" aria-label="播放队列" @click="queueOpen = !queueOpen"><ListMusic :size="22" /></button>
       </div>
     </footer>

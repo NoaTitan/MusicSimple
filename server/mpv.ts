@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { ServiceError } from './player.ts'
 
 type CommandValue = string | number | boolean
-type MpvEvent = { event: string; reason?: string }
+export type MpvEvent = { event: string; reason?: string }
 
 export class Mpv {
   private child?: ChildProcess
@@ -30,7 +30,7 @@ export class Mpv {
         clearTimeout(timer)
         this.pending.delete(id)
         if (response?.error === 'success') resolve(response.data)
-        else reject(new ServiceError(502, 'PLAYER', '播放器未能完成这次操作。'))
+        else reject(new ServiceError(502, 'PLAYER', '播放器未能完成这次操作'))
       }
       const timer = setTimeout(finish, 3500)
       this.pending.set(id, { timer, finish })
@@ -57,7 +57,7 @@ export class Mpv {
     const name = 'CloudMusicSimple-' + randomUUID()
     const address = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name)
     const child = spawn(existsSync(executable) ? executable : 'mpv', [
-      '--idle=yes', '--no-config', '--no-terminal', '--no-video', '--force-window=no', '--tls-verify=yes',
+      '--idle=yes', '--no-config', '--no-terminal', '--no-video', '--force-window=no', '--tls-verify=yes', '--volume=100',
       '--input-ipc-server=' + address,
     ], { windowsHide: true, stdio: 'ignore' })
     this.child = child
@@ -80,7 +80,7 @@ export class Mpv {
       await delay(50)
     }
     if (this.child === child) this.close()
-    throw new ServiceError(503, 'PLAYER', '无法启动 mpv。请确认本机可运行便携播放器。')
+    throw new ServiceError(503, 'PLAYER', '无法启动 mpv，请确认本机可运行便携播放器')
   }
 
   private listen(socket: Socket) {
