@@ -238,7 +238,7 @@ img { display: block; max-width: 100%; }
 .player-spinner { animation: spin .9s linear infinite; }
 .round-play svg.lucide-play { margin-left: 2px; }
 .timeline { display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; gap: 5px; align-items: center; text-align: center; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-input[type="range"] { width: 100%; height: 4px; appearance: none; border: 0; border-radius: 5px; background: linear-gradient(to right, var(--brand) var(--range, 0%), var(--track-rest, rgba(0, 0, 0, .12)) var(--range, 0%)); cursor: pointer; margin: 8px 0; }
+input[type="range"] { --range: calc(5px + (100% - 10px) * var(--range-ratio, 0)); width: 100%; height: 4px; appearance: none; border: 0; border-radius: 5px; background: linear-gradient(to right, var(--brand) var(--range), var(--track-rest, rgba(0, 0, 0, .12)) var(--range)); cursor: pointer; margin: 8px 0; }
 input[type="range"]:disabled { cursor: default; }
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; height: 10px; border-radius: 50%; background: var(--brand); border: 0; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
 input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border-radius: 50%; background: var(--brand); border: 0; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }

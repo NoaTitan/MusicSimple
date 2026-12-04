@@ -89,7 +89,7 @@ onBeforeUnmount(() => {
         <div class="timeline">
           <span>{{ time(position) }}</span>
           <input aria-label="播放进度" type="range" min="0" :max="store.playback.duration || 1" step="0.1" :value="position" :disabled="!song || !store.playback.duration || store.playerBusy"
-            :style="{ '--range': (store.playback.duration ? position / store.playback.duration * 100 : 0) + '%' }"
+            :style="{ '--range-ratio': String(store.playback.duration ? position / store.playback.duration : 0) }"
             @input="seek = Number(($event.target as HTMLInputElement).value)" @change="changePosition" />
           <span>{{ time(store.playback.duration) }}</span>
         </div>

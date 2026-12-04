@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
             </span>
             <input ref="backgroundInput" class="visually-hidden" type="file" aria-label="选择背景图片" accept="image/png,image/jpeg,image/webp,image/gif" @change="onBackgroundFile" />
           </div>
-          <label v-if="store.background" class="setting"><span>背景遮罩</span><input type="range" min="0" max="80" step="5" :value="store.preferences.backgroundVeil" :style="{ '--range': store.preferences.backgroundVeil + '%' }" @input="store.setPreference('backgroundVeil', Number(($event.target as HTMLInputElement).value))" /></label>
+          <label v-if="store.background" class="setting"><span>背景遮罩</span><input type="range" min="0" max="80" step="5" :value="store.preferences.backgroundVeil" :style="{ '--range-ratio': String(store.preferences.backgroundVeil / 80) }" @input="store.setPreference('backgroundVeil', Number(($event.target as HTMLInputElement).value))" /></label>
           <p v-if="store.backgroundError" class="account-error" role="alert">{{ store.backgroundError }}</p>
         </div>
       </header>
