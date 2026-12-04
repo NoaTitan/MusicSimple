@@ -12,6 +12,7 @@ extraResources:
     filter:
       - '**/*'
 win:
+  icon: assets/icon.ico
   target:
     - portable
 portable:

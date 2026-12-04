@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, shell, type Rectangle } from 'electron'
 import { closeAudio, playerHost, playerOrigin, serveApi, setPlayerPort } from '../server/index.ts'
 
 const contentTypes: Record<string, string> = {
@@ -20,8 +20,23 @@ const contentTypes: Record<string, string> = {
 }
 
 const root = join(app.getAppPath(), 'dist')
+const ratio = 4 / 3
+const minWidth = 1024
+const minHeight = 768
 let server: Server | undefined
 let window: BrowserWindow | undefined
+
+/** Keep manual resizing at 4:3 and never below the minimum size. */
+function lockRatio(bounds: Rectangle, edge: string): Rectangle {
+  const width = Math.max(minWidth, bounds.width)
+  const height = Math.max(minHeight, Math.round(width / ratio))
+  return {
+    x: edge.includes('left') ? bounds.x + bounds.width - width : bounds.x,
+    y: edge.includes('top') ? bounds.y + bounds.height - height : bounds.y,
+    width,
+    height,
+  }
+}
 
 /** Serve the built interface from the same origin as the API, so every origin check still holds. */
 async function serveFile(req: IncomingMessage, res: ServerResponse) {
@@ -64,16 +79,23 @@ function startServer() {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 960,
-    minHeight: 620,
+    width: 1200,
+    height: 900,
+    minWidth,
+    minHeight,
     title: 'CloudMusic Simple',
     backgroundColor: '#f4f4f6',
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   })
-  window.on('page-title-updated', event => event.preventDefault())
+  const current = window
+  current.on('page-title-updated', event => event.preventDefault())
+  current.on('will-resize', (event, newBounds, details) => {
+    const next = lockRatio(newBounds, details.edge)
+    if (next.x === newBounds.x && next.y === newBounds.y && next.width === newBounds.width && next.height === newBounds.height) return
+    event.preventDefault()
+    current.setBounds(next)
+  })
   window.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)
     return { action: 'deny' }
