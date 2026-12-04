@@ -59,7 +59,7 @@ function playFrom(song: Song) {
 </script>
 
 <template>
-  <div class="track-table" role="table" aria-label="曲目" :aria-rowcount="songs.length + 1">
+  <div class="track-table glass" role="table" aria-label="曲目" :aria-rowcount="songs.length + 1">
     <div class="track-row track-head" role="row" aria-rowindex="1">
       <span role="columnheader" class="track-number">#</span><span role="columnheader">歌曲</span>
       <span role="columnheader" class="track-album">专辑</span><span role="columnheader" class="track-time">时长</span><span role="columnheader" aria-label="操作"></span>

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { PlayerAction, PlayMode, TrackList } from '../shared/music.ts'
+import { maxBackgroundBytes, type PlayerAction, type PlayMode, type TrackList } from '../shared/music.ts'
+import { backgroundContentType, backgroundFile, type BackgroundImage } from './background-file.ts'
 import { CommunityMusic } from './community.ts'
 import { ServiceError } from './player.ts'
 import { settingsFile } from './settings-file.ts'
@@ -44,6 +45,30 @@ async function readLike(req: IncomingMessage): Promise<{ id: string; liked: bool
     return { id: like.id, liked: like.liked }
   }
   throw new ServiceError(400, 'INVALID_INPUT', '喜欢请求无效')
+}
+
+class ImageResponse {
+  readonly image: BackgroundImage
+
+  constructor(image: BackgroundImage) {
+    this.image = image
+  }
+}
+
+const maxBackgroundBody = Math.ceil(maxBackgroundBytes * 4 / 3) + 4096
+
+async function readBackground(req: IncomingMessage): Promise<Buffer> {
+  let value: unknown
+  try { value = JSON.parse(await readBody(req, '图片太大，请换一张 8 MB 以内的图片', maxBackgroundBody)) }
+  catch (error) {
+    if (error instanceof ServiceError) throw error
+    throw new ServiceError(400, 'INVALID_INPUT', '背景图请求无效')
+  }
+  const data = value && typeof value === 'object' ? (value as { data?: unknown }).data : undefined
+  if (typeof data !== 'string' || !data.length || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+    throw new ServiceError(400, 'INVALID_INPUT', '背景图请求无效')
+  }
+  return Buffer.from(data, 'base64')
 }
 
 const maxIds = 5000
@@ -98,6 +123,18 @@ async function route(req: IncomingMessage): Promise<unknown> {
   switch (key) {
     case 'GET /api/health':
       return { app: 'cloud-music-simple' }
+    case 'GET /api/background': {
+      const image = await backgroundFile.load()
+      if (!image) throw new ServiceError(404, 'NOT_FOUND', '还没有设置背景图')
+      return new ImageResponse(image)
+    }
+    case 'POST /api/background': {
+      const image = await backgroundFile.save(await readBackground(req))
+      return { type: image.type, bytes: image.data.length }
+    }
+    case 'POST /api/background/clear':
+      await backgroundFile.clear()
+      return { ok: true }
     case 'GET /api/session':
       return community.session()
     case 'POST /api/session/login':
@@ -144,7 +181,13 @@ async function route(req: IncomingMessage): Promise<unknown> {
 export async function serveApi(req: IncomingMessage, res: ServerResponse) {
   try {
     await settingsReady
-    send(res, 200, await route(req))
+    const value = await route(req)
+    if (value instanceof ImageResponse) {
+      res.writeHead(200, { 'Content-Type': backgroundContentType(value.image.type), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+      res.end(value.image.data)
+      return
+    }
+    send(res, 200, value)
   } catch (error) {
     if (error instanceof ServiceError) send(res, error.status, { code: error.code, message: error.message })
     else send(res, 500, { code: 'LOCAL', message: '本机播放器请求失败，请稍后重试' })

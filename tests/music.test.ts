@@ -62,10 +62,12 @@ test('community results normalize playlist track metadata and upstream restricti
 })
 
 test('saved preferences survive reload, with safe defaults for corrupt or unavailable storage', () => {
-  const written = { reducedMotion: true, opaque: true }
+  const written = { reducedMotion: true, opaque: true, backgroundVeil: 35 }
   assert.deepEqual(readPreferences({ getItem: key => key === preferencesKey ? JSON.stringify(written) : null }), written)
   assert.deepEqual(readPreferences({ getItem: () => '{"volume":900,"opaque":"true"}' }), defaultPreferences)
-  assert.deepEqual(readPreferences({ getItem: () => '{"opaque":true,"reducedMotion":true}' }), { opaque: true, reducedMotion: true })
+  assert.deepEqual(readPreferences({ getItem: () => '{"opaque":true,"reducedMotion":true}' }), { opaque: true, reducedMotion: true, backgroundVeil: 35 })
+  assert.deepEqual(readPreferences({ getItem: () => '{"backgroundVeil":500}' }), { ...defaultPreferences, backgroundVeil: 80 })
+  assert.deepEqual(readPreferences({ getItem: () => '{"backgroundVeil":"40"}' }), defaultPreferences)
   assert.deepEqual(readPreferences({ getItem: () => 'bad json' }), defaultPreferences)
   assert.deepEqual(readPreferences({ getItem: () => { throw new Error('storage disabled') } }), defaultPreferences)
 })

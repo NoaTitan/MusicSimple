@@ -5,6 +5,7 @@ import { AudioLines, CalendarDays, ChevronDown, CircleUserRound, Heart, LibraryB
 import CoverArt from './CoverArt.vue'
 import PlayerBar from './PlayerBar.vue'
 import { useMusic } from './store'
+import { applySurfaceTones, clearSurfaceTones, loadToneImage, type ToneImage } from './background-tone'
 
 const store = useMusic()
 const route = useRoute()
@@ -14,7 +15,14 @@ const accountOpen = ref(false)
 const navOpen = ref(false)
 const accountButton = ref<HTMLButtonElement>()
 const accountPanel = ref<HTMLElement>()
+const backgroundInput = ref<HTMLInputElement>()
+const shell = ref<HTMLElement>()
+const veil = computed(() => Math.min(80, Math.max(0, store.preferences.backgroundVeil)) / 100)
 const label = computed(() => store.session.profile?.name ?? '网易云账号')
+const shellStyle = computed(() => ({
+  '--app-background': store.background ? `url("${store.background}") center / cover no-repeat` : 'none',
+  '--app-veil': store.background && veil.value > 0 ? `linear-gradient(rgba(255, 255, 255, ${veil.value}), rgba(255, 255, 255, ${veil.value}))` : 'none',
+}))
 const clock = ref(Date.now())
 const qrSeconds = computed(() => Math.max(0, Math.ceil(((store.session.authorization?.expiresAt ?? 0) - clock.value) / 1000)))
 const qrImage = computed(() => qrSeconds.value > 0 && !store.accountBusy ? store.session.authorization?.image : undefined)
@@ -26,6 +34,13 @@ let sessionTicker: number | undefined
 function submitSearch() {
   const keyword = search.value.trim()
   void router.push({ name: 'search', query: keyword ? { q: keyword } : {} })
+}
+
+async function onBackgroundFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) await store.uploadBackground(file)
 }
 
 function outside(event: PointerEvent) {
@@ -47,7 +62,44 @@ watch(() => route.fullPath, () => {
 }, { immediate: true })
 watch(() => store.session.authorization, () => { clock.value = Date.now() })
 
+const glassSupported = typeof CSS !== 'undefined' && CSS.supports('backdrop-filter', 'blur(1px)') && !window.matchMedia('(prefers-reduced-transparency: reduce)').matches
+let toneImage: ToneImage | null = null
+let toneUrl = ''
+let toneFrame = 0
+let toneObserver: MutationObserver | undefined
+
+function scheduleTone() {
+  if (toneFrame) return
+  toneFrame = requestAnimationFrame(() => { toneFrame = 0; void applyTone() })
+}
+
+async function applyTone() {
+  const element = shell.value
+  if (!element) return
+  if (!store.background || store.preferences.opaque || !glassSupported) {
+    toneImage = null
+    toneUrl = ''
+    clearSurfaceTones(element)
+    return
+  }
+  if (toneUrl !== store.background) {
+    toneUrl = store.background
+    toneImage = await loadToneImage(toneUrl)
+    if (toneUrl !== store.background) return
+  }
+  if (toneImage) applySurfaceTones(element, toneImage, veil.value)
+  else clearSurfaceTones(element)
+}
+
+watch([() => store.background, () => store.preferences.backgroundVeil, () => store.preferences.opaque], scheduleTone)
+watch(() => route.fullPath, scheduleTone)
+
 onMounted(() => {
+  void store.loadBackground()
+  toneObserver = new MutationObserver(scheduleTone)
+  if (shell.value) toneObserver.observe(shell.value, { childList: true, subtree: true })
+  window.addEventListener('resize', scheduleTone)
+  scheduleTone()
   void store.refreshSession()
   void store.readPlayback()
   playbackTicker = window.setInterval(() => {
@@ -59,6 +111,9 @@ onMounted(() => {
   document.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => {
+  toneObserver?.disconnect()
+  window.removeEventListener('resize', scheduleTone)
+  cancelAnimationFrame(toneFrame)
   window.clearInterval(playbackTicker)
   window.clearInterval(sessionTicker)
   window.clearInterval(qrTicker)
@@ -68,7 +123,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'opaque-ui': store.preferences.opaque, 'reduced-motion': store.preferences.reducedMotion }">
+  <div ref="shell" class="app-shell" :class="{ 'opaque-ui': store.preferences.opaque, 'reduced-motion': store.preferences.reducedMotion }" :style="shellStyle">
     <div v-if="navOpen" class="nav-scrim" @click="navOpen = false"></div>
     <aside class="sidebar glass" :class="{ 'nav-open': navOpen }">
       <RouterLink to="/daily" class="brand" aria-label="CloudMusic 首页">
@@ -97,13 +152,13 @@ onBeforeUnmount(() => {
     <div class="main-shell">
       <header class="topbar">
         <button class="icon-button mobile-menu" :aria-expanded="navOpen" aria-label="打开音乐导航" @click="navOpen = !navOpen"><Menu :size="22" /></button>
-        <form class="search-form" role="search" @submit.prevent="submitSearch">
+        <form class="search-form glass" role="search" @submit.prevent="submitSearch">
           <Search :size="18" />
           <input v-model="search" aria-label="搜索歌曲" placeholder="搜索歌曲、歌手或专辑" maxlength="100" />
           <button v-if="search" class="icon-button search-clear" type="button" aria-label="清空搜索" @click="search = ''; if (route.name === 'search') submitSearch()"><X :size="14" /></button>
           <button v-else class="search-submit" type="submit" aria-label="提交搜索"><span>搜索</span></button>
         </form>
-        <button ref="accountButton" class="account-button" :aria-expanded="accountOpen" aria-label="账号与设置" @click="accountOpen = !accountOpen">
+        <button ref="accountButton" class="account-button glass" :aria-expanded="accountOpen" aria-label="账号与设置" @click="accountOpen = !accountOpen">
           <span class="avatar"><img v-if="store.session.profile?.avatar" :src="store.session.profile.avatar" alt="" /><CircleUserRound v-else :size="18" /></span>
           <span>{{ label }}</span><ChevronDown :size="14" />
         </button>
@@ -122,6 +177,16 @@ onBeforeUnmount(() => {
           <p v-if="store.accountError" class="account-error" role="alert">{{ store.accountError }}</p>
           <label class="setting"><span>降低透明度</span><input type="checkbox" :checked="store.preferences.opaque" @change="store.setPreference('opaque', ($event.target as HTMLInputElement).checked)" /></label>
           <label class="setting"><span>减少动效</span><input type="checkbox" :checked="store.preferences.reducedMotion" @change="store.setPreference('reducedMotion', ($event.target as HTMLInputElement).checked)" /></label>
+          <div class="setting background-setting">
+            <span>自定义背景</span>
+            <span class="background-actions">
+              <button class="secondary-button" type="button" :disabled="store.backgroundBusy" @click="backgroundInput?.click()">{{ store.backgroundBusy ? '处理中…' : '选择图片' }}</button>
+              <button v-if="store.background" class="secondary-button" type="button" :disabled="store.backgroundBusy" @click="store.clearBackground">恢复默认</button>
+            </span>
+            <input ref="backgroundInput" class="visually-hidden" type="file" aria-label="选择背景图片" accept="image/png,image/jpeg,image/webp,image/gif" @change="onBackgroundFile" />
+          </div>
+          <label v-if="store.background" class="setting"><span>背景遮罩</span><input type="range" min="0" max="80" step="5" :value="store.preferences.backgroundVeil" :style="{ '--range': store.preferences.backgroundVeil + '%' }" @input="store.setPreference('backgroundVeil', Number(($event.target as HTMLInputElement).value))" /></label>
+          <p v-if="store.backgroundError" class="account-error" role="alert">{{ store.backgroundError }}</p>
         </div>
       </header>
       <main id="main" tabindex="0"><RouterView /></main>

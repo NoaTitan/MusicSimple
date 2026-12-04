@@ -60,6 +60,8 @@ export type PlayerAction =
   | { type: 'mode'; mode: PlayMode }
   | { type: 'pause' | 'resume' | 'next' | 'previous' }
 
+export const maxBackgroundBytes = 8 * 1024 * 1024
+
 export const emptyPlayback = (): Playback => ({
   song: null, queue: [], index: -1, position: 0, duration: 0,
   mode: 'loop', playing: false, sampledAt: Date.now(),

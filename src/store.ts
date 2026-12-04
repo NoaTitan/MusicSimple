@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
-import { emptyPlayback, type Playback, type PlayerAction, type Playlist, type PlaylistDetail, type Session, type Song, type TrackList } from '../shared/music'
+import { emptyPlayback, maxBackgroundBytes, type Playback, type PlayerAction, type Playlist, type PlaylistDetail, type Session, type Song, type TrackList } from '../shared/music'
 import { PageCache } from './page-cache'
 import { defaultPreferences, preferencesKey, readPreferences } from './preferences'
 
@@ -44,6 +44,9 @@ export const useMusic = defineStore('music', () => {
   const pendingLikes = new Set<string>()
   const playerBusy = ref(false)
   const accountBusy = ref(false)
+  const background = ref('')
+  const backgroundBusy = ref(false)
+  const backgroundError = ref('')
   const authenticated = computed(() => session.value.status === 'ready')
   const needsAuthorization = computed(() => !authenticated.value)
   const currentSongId = computed(() => playback.value.song?.id)
@@ -272,9 +275,54 @@ export const useMusic = defineStore('music', () => {
     } finally { accountBusy.value = false }
   }
 
+  function readFileAsBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        const result = String(reader.result)
+        resolve(result.slice(result.indexOf(',') + 1))
+      }
+      reader.onerror = () => reject(new ApiError('无法读取这张图片', 'INVALID_INPUT'))
+      reader.readAsDataURL(file)
+    })
+  }
+
+  async function loadBackground() {
+    try {
+      const response = await fetch(new URL('/api/background', window.location.origin), { cache: 'no-store' })
+      background.value = response.ok ? `/api/background?v=${Date.now()}` : ''
+    } catch { background.value = '' }
+  }
+
+  async function uploadBackground(file: File) {
+    if (backgroundBusy.value) return
+    backgroundBusy.value = true
+    backgroundError.value = ''
+    try {
+      if (file.size > maxBackgroundBytes) throw new ApiError('图片太大，请换一张 8 MB 以内的图片', 'INVALID_INPUT')
+      await api<{ type: string }>('background', { data: await readFileAsBase64(file) })
+      background.value = `/api/background?v=${Date.now()}`
+    } catch (error) {
+      backgroundError.value = error instanceof Error ? error.message : '背景图上传失败'
+    } finally { backgroundBusy.value = false }
+  }
+
+  async function clearBackground() {
+    if (backgroundBusy.value) return
+    backgroundBusy.value = true
+    backgroundError.value = ''
+    try {
+      await api<{ ok: true }>('background/clear', {})
+      background.value = ''
+    } catch (error) {
+      backgroundError.value = error instanceof Error ? error.message : '无法恢复默认背景'
+    } finally { backgroundBusy.value = false }
+  }
+
   return {
     preferences, session, playback, pendingSong, currentSongId, playingSongId, playlists, playerError, accountError, libraryError,
     likedIds, liked, likeError, likesRevision, playerBusy, accountBusy, authenticated, needsAuthorization, expire, setPreference,
     readPage, loadPage, loadPlaylists, loadLikes, setLiked, refreshSession, connect, disconnect, readPlayback, act, seekTo,
+    background, backgroundBusy, backgroundError, loadBackground, uploadBackground, clearBackground,
   }
 })

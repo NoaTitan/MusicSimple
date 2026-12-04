@@ -66,7 +66,7 @@ onBeforeUnmount(() => {
     </ol>
   </div>
   <div class="player-wrapper">
-    <div v-if="store.playerError || store.likeError" class="player-notice" role="status">
+    <div v-if="store.playerError || store.likeError" class="player-notice glass" role="status">
       {{ store.playerError || store.likeError }}
       <button class="icon-button" aria-label="关闭提示" @click="store.playerError = ''; store.likeError = ''"><X :size="16" /></button>
     </div>

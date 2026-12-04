@@ -3,7 +3,8 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { PlayMode } from '../shared/music.ts'
 
-const file = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'CloudMusicSimple', 'settings.json')
+export const settingsDirectory = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'CloudMusicSimple')
+const file = join(settingsDirectory, 'settings.json')
 
 export interface Settings {
   playMode: PlayMode
