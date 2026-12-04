@@ -1,4 +1,4 @@
-# CloudMusic Simple
+# Music Simple
 
 一个在 Windows 上本地运行的第三方网易云音乐桌面播放器。可以浏览每日推荐、红心曲目和收藏歌单，搜索歌曲，管理播放队列，并自定义背景图。
 
