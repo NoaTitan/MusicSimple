@@ -1,5 +1,6 @@
 appId: com.cloudmusic.simple
 productName: CloudMusic Simple
+electronDist: node_modules/electron/dist
 directories:
   output: release
 files:
