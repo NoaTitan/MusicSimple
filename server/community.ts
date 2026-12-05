@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import QRCode from 'qrcode'
 import type { PlayerAction, PlayMode, Playlist, PlaylistDetail, Session, Song, TrackList } from '../shared/music.ts'
+import { normalizeLyrics } from '../shared/lyrics.ts'
 import { NetworkPlayer, type SoundSource } from './network-player.ts'
 import { ServiceError } from './player.ts'
 import { communitySessionFile } from './session-file.ts'
@@ -294,6 +295,11 @@ export class CommunityMusic {
     if (!idOf(id)) throw new ServiceError(400, 'INVALID_INPUT', '曲目编号无效')
     await this.data('song_like', likeParams(id, account.id, liked))
     return { id, liked }
+  }
+
+  async lyrics(id: string) {
+    if (!idOf(id)) throw new ServiceError(400, 'INVALID_INPUT', '曲目编号无效')
+    return normalizeLyrics(await this.data('lyric_new', { id }))
   }
 
   setPlayMode(mode: PlayMode) { this.player.setPlayMode(mode) }

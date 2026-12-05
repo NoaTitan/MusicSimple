@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import { emptyPlayback, maxBackgroundBytes, type Playback, type PlayerAction, type Playlist, type PlaylistDetail, type Session, type Song, type TrackList } from '../shared/music'
+import type { Lyrics } from '../shared/lyrics'
 import { PageCache } from './page-cache'
 import { defaultPreferences, preferencesKey, readPreferences } from './preferences'
 
@@ -59,6 +60,7 @@ export const useMusic = defineStore('music', () => {
   const queuedControls = new Map<Control['type'], { action: Control; version: number }>()
   const sendingControls = new Set<Control['type']>()
   const pages = new PageCache<TrackList | PlaylistDetail>()
+  const lyricPages = new PageCache<Lyrics>()
 
   function setPreference<K extends keyof typeof defaultPreferences>(key: K, value: typeof defaultPreferences[K]) {
     preferences.value[key] = value
@@ -75,6 +77,7 @@ export const useMusic = defineStore('music', () => {
   function expire() {
     revision++
     pages.clear()
+    lyricPages.clear()
     clearLikes()
     session.value = { status: 'expired' }
     playlists.value = []
@@ -89,6 +92,10 @@ export const useMusic = defineStore('music', () => {
 
   function loadPage(endpoint: string, force: boolean) {
     return pages.load(endpoint, () => api<TrackList | PlaylistDetail>(endpoint), force)
+  }
+
+  function loadLyrics(id: string, force = false) {
+    return lyricPages.load('lyrics:' + id, () => api<Lyrics>(`lyrics?id=${encodeURIComponent(id)}`), force)
   }
 
   async function loadPlaylists() {
@@ -322,7 +329,7 @@ export const useMusic = defineStore('music', () => {
   return {
     preferences, session, playback, pendingSong, currentSongId, playingSongId, playlists, playerError, accountError, libraryError,
     likedIds, liked, likeError, likesRevision, playerBusy, accountBusy, authenticated, needsAuthorization, expire, setPreference,
-    readPage, loadPage, loadPlaylists, loadLikes, setLiked, refreshSession, connect, disconnect, readPlayback, act, seekTo,
+    readPage, loadPage, loadLyrics, loadPlaylists, loadLikes, setLiked, refreshSession, connect, disconnect, readPlayback, act, seekTo,
     background, backgroundBusy, backgroundError, loadBackground, uploadBackground, clearBackground,
   }
 })

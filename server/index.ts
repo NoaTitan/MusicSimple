@@ -168,6 +168,8 @@ async function route(req: IncomingMessage): Promise<unknown> {
       const like = await readLike(req)
       return community.setLiked(like.id, like.liked)
     }
+    case 'GET /api/lyrics':
+      return community.lyrics(url.searchParams.get('id') ?? '')
     case 'GET /api/daily':
       return community.daily()
     case 'GET /api/favorites':

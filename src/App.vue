@@ -22,10 +22,15 @@ const backgroundInput = ref<HTMLInputElement>()
 const shell = ref<HTMLElement>()
 const veil = computed(() => Math.min(80, Math.max(0, store.preferences.backgroundVeil)) / 100)
 const label = computed(() => store.session.profile?.name ?? '网易云账号')
-const shellStyle = computed(() => ({
-  '--app-background': store.background ? `url("${store.background}") center / cover no-repeat` : 'none',
-  '--app-veil': store.background && veil.value > 0 ? `linear-gradient(rgba(255, 255, 255, ${veil.value}), rgba(255, 255, 255, ${veil.value}))` : 'none',
-}))
+const immersive = computed(() => route.name === 'now-playing')
+const shellStyle = computed(() => {
+  const cover = store.pendingSong ?? store.playback.song
+  return {
+    '--app-background': immersive.value ? 'none' : store.background ? `url("${store.background}") center / cover no-repeat` : 'none',
+    '--app-veil': immersive.value ? 'none' : store.background && veil.value > 0 ? `linear-gradient(rgba(255, 255, 255, ${veil.value}), rgba(255, 255, 255, ${veil.value}))` : 'none',
+    '--cover-image': immersive.value && cover?.artwork?.url ? `url("${cover.artwork.url}")` : 'none',
+  }
+})
 const clock = ref(Date.now())
 const qrSeconds = computed(() => Math.max(0, Math.ceil(((store.session.authorization?.expiresAt ?? 0) - clock.value) / 1000)))
 const qrImage = computed(() => qrSeconds.value > 0 && !store.accountBusy ? store.session.authorization?.image : undefined)
@@ -62,6 +67,7 @@ function onKey(event: KeyboardEvent) {
 watch(() => route.fullPath, () => {
   if (route.name === 'search') search.value = typeof route.query.q === 'string' ? route.query.q : ''
   navOpen.value = false
+  accountOpen.value = false
 }, { immediate: true })
 watch(() => store.session.authorization, () => { clock.value = Date.now() })
 
@@ -79,7 +85,7 @@ function scheduleTone() {
 async function applyTone() {
   const element = shell.value
   if (!element) return
-  if (!store.background || store.preferences.opaque || !glassSupported) {
+  if (immersive.value || !store.background || store.preferences.opaque || !glassSupported) {
     toneImage = null
     toneUrl = ''
     clearSurfaceTones(element)
@@ -126,10 +132,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="shell" class="app-shell" :class="{ 'opaque-ui': store.preferences.opaque, 'reduced-motion': store.preferences.reducedMotion, 'desktop-shell': isDesktop }" :style="shellStyle">
+  <div ref="shell" class="app-shell" :class="{ 'opaque-ui': store.preferences.opaque, 'reduced-motion': store.preferences.reducedMotion, 'desktop-shell': isDesktop, 'now-playing-route': immersive }" :data-ink="immersive ? (store.preferences.opaque ? 'dark' : 'light') : undefined" :style="shellStyle">
     <TitleBar v-if="isDesktop" />
-    <div v-if="navOpen" class="nav-scrim" @click="navOpen = false"></div>
-    <aside class="sidebar glass" :class="{ 'nav-open': navOpen }">
+    <div v-if="navOpen && !immersive" class="nav-scrim" @click="navOpen = false"></div>
+    <aside v-if="!immersive" class="sidebar glass" :class="{ 'nav-open': navOpen }">
       <RouterLink to="/daily" class="brand" aria-label="CloudMusic 首页">
         <span class="brand-mark"><img :src="appIcon" alt="" /></span>
         <span>CloudMusic<small>SIMPLE PLAYER</small></span>
@@ -154,7 +160,7 @@ onBeforeUnmount(() => {
     </aside>
 
     <div class="main-shell">
-      <header class="topbar">
+      <header v-if="!immersive" class="topbar">
         <button class="icon-button mobile-menu" :aria-expanded="navOpen" aria-label="打开音乐导航" @click="navOpen = !navOpen"><Menu :size="22" /></button>
         <form class="search-form glass" role="search" @submit.prevent="submitSearch">
           <Search :size="18" />

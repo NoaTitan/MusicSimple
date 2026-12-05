@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import type { IncomingMessage } from 'node:http'
 import { test } from 'node:test'
-import type { PlayMode, Song } from '../shared/music.ts'
+import { emptyPlayback, playbackPosition, type PlayMode, type Song } from '../shared/music.ts'
 import { communitySong, communitySource, likeParams, sessionCookie } from '../server/community.ts'
 import { readAction } from '../server/index.ts'
 import type { MpvEvent } from '../server/mpv.ts'
@@ -19,6 +19,15 @@ const songs: Song[] = Array.from({ length: 4 }, (_, index) => ({
   availability: 'available',
 }))
 const ids = songs.map(song => song.id)
+
+test('playback position interpolates only while playing and clamps to duration', () => {
+  const playback = { ...emptyPlayback(), position: 5, duration: 20, sampledAt: 1000, playing: true }
+  assert.equal(playbackPosition(playback, 3500), 7.5)
+  assert.equal(playbackPosition(playback, 20_000), 20)
+  assert.equal(playbackPosition({ ...playback, playing: false }, 3500), 5)
+  assert.equal(playbackPosition({ ...playback, buffering: true }, 3500), 5)
+  assert.equal(playbackPosition(playback, 3500, true), 0)
+})
 
 function createPlayer(count = songs.length, mode?: PlayMode) {
   const catalog = new Map(songs.slice(0, count).map(song => [song.id, song]))

@@ -62,6 +62,12 @@ export type PlayerAction =
 
 export const maxBackgroundBytes = 8 * 1024 * 1024
 
+export function playbackPosition(playback: Playback, now: number, pending = false) {
+  if (pending) return 0
+  const elapsed = playback.playing && playback.buffering !== true ? Math.max(0, now - playback.sampledAt) / 1000 : 0
+  return Math.min(playback.duration, playback.position + elapsed)
+}
+
 export const emptyPlayback = (): Playback => ({
   song: null, queue: [], index: -1, position: 0, duration: 0,
   mode: 'loop', playing: false, sampledAt: Date.now(),

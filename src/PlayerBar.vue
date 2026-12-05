@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Heart, ListMusic, LoaderCircle, Pause, Play, Repeat, Shuffle, SkipBack, SkipForward, X } from 'lucide-vue-next'
 import CoverArt from './CoverArt.vue'
+import { playbackPosition } from '../shared/music'
 import { useMusic } from './store'
 
 const store = useMusic()
@@ -16,9 +17,7 @@ const loadingSound = computed(() => Boolean(store.pendingSong) || store.playback
 const active = computed(() => store.playback.playing)
 const position = computed(() => {
   if (store.pendingSong) return 0
-  const p = store.playback
-  const elapsed = active.value && !loadingSound.value ? Math.max(0, clock.value - p.sampledAt) / 1000 : 0
-  return Math.min(p.duration, seek.value ?? (p.position + elapsed))
+  return Math.min(store.playback.duration, seek.value ?? playbackPosition(store.playback, clock.value))
 })
 const time = (value: number) => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, '0')}`
 const liked = computed(() => Boolean(displayedSong.value && store.liked.has(displayedSong.value.id)))
@@ -72,11 +71,13 @@ onBeforeUnmount(() => {
     </div>
     <footer class="player glass" aria-label="音乐播放器">
       <div class="now-playing">
-        <CoverArt :artwork="displayedSong?.artwork" />
-        <div><strong>{{ displayedSong?.title ?? '暂无播放' }}</strong>
-          <small v-if="loadingSound" class="loading-sound" role="status">正在加载音源…</small>
-          <small v-else>{{ displayedSong?.artist ?? '选择一首歌开始' }}</small>
-        </div>
+        <RouterLink class="now-playing-link" :to="{ name: 'now-playing' }" aria-label="打开播放页" title="打开播放页">
+          <CoverArt :artwork="displayedSong?.artwork" />
+          <div><strong>{{ displayedSong?.title ?? '暂无播放' }}</strong>
+            <small v-if="loadingSound" class="loading-sound" role="status">正在加载音源…</small>
+            <small v-else>{{ displayedSong?.artist ?? '选择一首歌开始' }}</small>
+          </div>
+        </RouterLink>
       </div>
       <div class="transport">
         <div class="transport-buttons">
