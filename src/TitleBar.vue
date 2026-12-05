@@ -39,7 +39,7 @@ onBeforeUnmount(() => unsubscribe?.())
         <Copy v-if="maximized" :size="14" />
         <Square v-else :size="14" />
       </button>
-      <button type="button" class="window-close" aria-label="关闭" title="关闭" @click="close"><X :size="17" /></button>
+      <button type="button" class="window-close" aria-label="收起至托盘" title="收起至托盘" @click="close"><X :size="17" /></button>
     </div>
   </header>
 </template>

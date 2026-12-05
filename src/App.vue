@@ -108,6 +108,7 @@ watch([() => store.background, () => store.preferences.backgroundVeil, () => sto
 watch(() => route.fullPath, scheduleTone)
 
 onMounted(() => {
+  void store.loadPreferences()
   void store.loadBackground()
   toneObserver = new MutationObserver(scheduleTone)
   if (shell.value) toneObserver.observe(shell.value, { childList: true, subtree: true })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Heart, ListMusic, LoaderCircle, Pause, Play, Repeat, Shuffle, SkipBack, SkipForward, X } from 'lucide-vue-next'
 import CoverArt from './CoverArt.vue'
 import { playbackPosition } from '../shared/music'
@@ -8,6 +8,7 @@ import { useMusic } from './store'
 const store = useMusic()
 const queueOpen = ref(false)
 const queuePanel = ref<HTMLElement>()
+const queueList = ref<HTMLOListElement>()
 const queueButton = ref<HTMLButtonElement>()
 const seek = ref<number>()
 const clock = ref(Date.now())
@@ -40,6 +41,27 @@ function outside(event: PointerEvent) {
   queueOpen.value = false
 }
 
+function scrollToCurrent(behavior: ScrollBehavior = 'auto') {
+  const list = queueList.value
+  const current = list?.querySelector<HTMLElement>('[aria-current="true"]')
+  if (!list || !current) return
+  const listBounds = list.getBoundingClientRect()
+  const currentBounds = current.getBoundingClientRect()
+  const top = list.scrollTop + currentBounds.top - listBounds.top - (list.clientHeight - currentBounds.height) / 2
+  list.scrollTo({ top: Math.max(0, top), behavior })
+}
+
+watch(queueOpen, async open => {
+  if (!open) return
+  await nextTick()
+  scrollToCurrent()
+})
+watch([() => store.playback.index, () => store.playback.song?.id], async () => {
+  if (!queueOpen.value) return
+  await nextTick()
+  scrollToCurrent(store.preferences.reducedMotion ? 'auto' : 'smooth')
+})
+
 onMounted(() => {
   timer = window.setInterval(() => { clock.value = Date.now() }, 250)
   document.addEventListener('pointerdown', outside)
@@ -54,7 +76,7 @@ onBeforeUnmount(() => {
   <div v-if="queueOpen" ref="queuePanel" class="queue-panel glass" role="region" aria-label="播放队列">
     <div class="queue-title"><strong>播放队列 <small>{{ store.playback.queue.length }} 首</small></strong></div>
     <p v-if="!store.playback.queue.length" class="queue-empty">播放歌曲或把它加入队列</p>
-    <ol v-else>
+    <ol v-else ref="queueList">
       <li v-for="(track, index) in store.playback.queue" :key="track.id + '-' + index" :class="{ current: index === store.playback.index }">
         <button class="queue-item" :aria-label="'播放 ' + track.title" :aria-current="index === store.playback.index ? 'true' : undefined" @click="store.act({ type: 'select', index }, track)">
           <CoverArt :artwork="track.artwork" />
@@ -96,9 +118,9 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="player-actions">
-        <button v-if="displayedSong && store.authenticated" class="icon-button like-button" :aria-pressed="liked" :aria-label="(liked ? '取消喜欢 ' : '喜欢 ') + displayedSong.title" @click="store.setLiked(displayedSong.id, !liked)"><Heart :size="17" :fill="liked ? 'currentColor' : 'none'" /></button>
-        <button class="icon-button mode-button" :aria-label="shuffled ? '播放模式：随机播放' : '播放模式：列表循环'" @click="store.act({ type: 'mode', mode: shuffled ? 'loop' : 'shuffle' })"><Shuffle v-if="shuffled" :size="20" /><Repeat v-else :size="20" /></button>
-        <button ref="queueButton" class="icon-button queue-button" :aria-pressed="queueOpen" aria-label="播放队列" @click="queueOpen = !queueOpen"><ListMusic :size="22" /></button>
+        <button v-if="displayedSong && store.authenticated" class="icon-button like-button" :aria-pressed="liked" :aria-label="(liked ? '取消喜欢 ' : '喜欢 ') + displayedSong.title" @click="store.setLiked(displayedSong.id, !liked)"><Heart :size="18" :fill="liked ? 'currentColor' : 'none'" /></button>
+        <button class="icon-button mode-button" :aria-label="shuffled ? '播放模式：随机播放' : '播放模式：列表循环'" @click="store.act({ type: 'mode', mode: shuffled ? 'loop' : 'shuffle' })"><Shuffle v-if="shuffled" :size="18" /><Repeat v-else :size="18" /></button>
+        <button ref="queueButton" class="icon-button queue-button" :aria-pressed="queueOpen" aria-label="播放队列" @click="queueOpen = !queueOpen"><ListMusic :size="18" /></button>
       </div>
     </footer>
   </div>

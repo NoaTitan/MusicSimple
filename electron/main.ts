@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
 import { closeAudio, playerHost, playerOrigin, serveApi, setPlayerPort } from '../server/index.ts'
 
 const contentTypes: Record<string, string> = {
@@ -24,7 +24,9 @@ const preload = join(app.getAppPath(), 'dist-electron', 'preload.cjs')
 const minWidth = 1024
 const minHeight = 720
 let server: Server | undefined
-let window: BrowserWindow | undefined
+let window: InstanceType<typeof BrowserWindow> | undefined
+let tray: InstanceType<typeof Tray> | undefined
+let quitting = false
 
 /** Serve the built interface from the same origin as the API, so every origin check still holds. */
 async function serveFile(req: IncomingMessage, res: ServerResponse) {
@@ -74,6 +76,39 @@ function sendWindowState() {
   window.webContents.send('window:state-changed', { maximized: window.isMaximized() })
 }
 
+function showWindow() {
+  if (!window) return
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+}
+
+function quitApp() {
+  quitting = true
+  app.quit()
+}
+
+function createTray() {
+  const candidates = [
+    join(process.resourcesPath, 'assets', 'icon.png'),
+    join(app.getAppPath(), 'assets', 'icon.png'),
+  ]
+  let image = nativeImage.createEmpty()
+  for (const path of candidates) {
+    image = nativeImage.createFromPath(path)
+    if (!image.isEmpty()) break
+  }
+  if (image.isEmpty()) image = nativeImage.createFromPath(process.execPath)
+  tray = new Tray(image.resize({ width: 16, height: 16 }))
+  tray.setToolTip('CloudMusic Simple')
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '显示窗口', click: showWindow },
+    { type: 'separator' },
+    { label: '退出 CloudMusic Simple', click: quitApp },
+  ]))
+  tray.on('click', showWindow)
+}
+
 function registerWindowControls() {
   ipcMain.on('window:minimize', event => {
     if (isMainWindowEvent(event)) window?.minimize()
@@ -110,6 +145,11 @@ function createWindow() {
   created.on('maximize', sendWindowState)
   created.on('unmaximize', sendWindowState)
   created.on('restore', sendWindowState)
+  created.on('close', event => {
+    if (quitting) return
+    event.preventDefault()
+    created.hide()
+  })
   created.on('page-title-updated', event => event.preventDefault())
   created.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)
@@ -123,26 +163,28 @@ function shutdown() {
   closeAudio()
   server?.close()
   server = undefined
+  tray?.destroy()
+  tray = undefined
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    if (!window) return
-    if (window.isMinimized()) window.restore()
-    window.focus()
-  })
+  app.on('second-instance', showWindow)
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.cloudmusic.simple')
     registerWindowControls()
     await startServer()
+    createTray()
     createWindow()
   }).catch(error => {
     console.error('启动失败', error)
     app.quit()
   })
-  app.on('window-all-closed', () => app.quit())
-  app.on('before-quit', shutdown)
+  app.on('window-all-closed', () => undefined)
+  app.on('before-quit', () => {
+    quitting = true
+    shutdown()
+  })
   app.on('will-quit', shutdown)
 }

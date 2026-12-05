@@ -3,11 +3,11 @@ import type { IncomingMessage } from 'node:http'
 import { test } from 'node:test'
 import { emptyPlayback, playbackPosition, type PlayMode, type Song } from '../shared/music.ts'
 import { communitySong, communitySource, likeParams, sessionCookie } from '../server/community.ts'
-import { readAction } from '../server/index.ts'
+import { readAction, readPreferencesBody } from '../server/index.ts'
 import type { MpvEvent } from '../server/mpv.ts'
 import { NetworkPlayer } from '../server/network-player.ts'
 import { playableTracks, ServiceError } from '../server/player.ts'
-import { parseSettings } from '../server/settings-file.ts'
+import { mergeSettings, parseSettings } from '../server/settings-file.ts'
 import { defaultPreferences, preferencesKey, readPreferences } from '../src/preferences.ts'
 
 const songs: Song[] = Array.from({ length: 4 }, (_, index) => ({
@@ -81,6 +81,18 @@ test('saved preferences survive reload, with safe defaults for corrupt or unavai
   assert.deepEqual(readPreferences({ getItem: () => { throw new Error('storage disabled') } }), defaultPreferences)
 })
 
+test('preference requests normalize valid values and reject invalid bodies', async () => {
+  const request = (value: unknown) => ({
+    async *[Symbol.asyncIterator]() { yield JSON.stringify(value) },
+  }) as unknown as IncomingMessage
+  const written = { reducedMotion: true, opaque: true, backgroundVeil: 35, sidebarCollapsed: true }
+  const invalid = (error: unknown) => error instanceof ServiceError && error.code === 'INVALID_INPUT'
+  assert.deepEqual(await readPreferencesBody(request(written)), written)
+  assert.deepEqual(await readPreferencesBody(request({ backgroundVeil: 500 })), { ...defaultPreferences, backgroundVeil: 80 })
+  await assert.rejects(readPreferencesBody(request(null)), invalid)
+  await assert.rejects(readPreferencesBody(request('bad')), invalid)
+})
+
 test('QR response keeps the session cookies and drops all Set-Cookie attributes', () => {
   assert.equal(sessionCookie({ cookie: ['MUSIC_U=fixture; Path=/; HttpOnly', '__csrf=check; Domain=.music.163.com'] }),
     'MUSIC_U=fixture; __csrf=check')
@@ -141,6 +153,16 @@ test('saved settings fall back to list loop for missing, invalid or corrupt cont
   assert.deepEqual(parseSettings('{"playMode":"order"}'), { playMode: 'loop' })
   assert.deepEqual(parseSettings('{}'), { playMode: 'loop' })
   assert.deepEqual(parseSettings('bad json'), { playMode: 'loop' })
+})
+
+test('saved settings preserve preferences when play mode and interface settings change', () => {
+  const preferences = { reducedMotion: true, opaque: true, backgroundVeil: 35, sidebarCollapsed: true }
+  const settings = { playMode: 'shuffle' as const, preferences }
+  assert.deepEqual(parseSettings(JSON.stringify(settings)), settings)
+  assert.deepEqual(parseSettings('{"playMode":"loop","preferences":"bad"}'), { playMode: 'loop' })
+  assert.deepEqual(mergeSettings(settings, { playMode: 'loop' }), { playMode: 'loop', preferences })
+  const updated = { ...preferences, backgroundVeil: 60 }
+  assert.deepEqual(mergeSettings(settings, { preferences: updated }), { playMode: 'shuffle', preferences: updated })
 })
 
 test('list loop wraps to the first track when the queue ends', async () => {

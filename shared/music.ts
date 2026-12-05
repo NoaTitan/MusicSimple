@@ -1,6 +1,34 @@
 export type PlayMode = 'loop' | 'shuffle'
 export type Availability = 'available' | 'preview' | 'unavailable' | 'unknown'
 
+export interface Preferences {
+  reducedMotion: boolean
+  opaque: boolean
+  backgroundVeil: number
+  sidebarCollapsed: boolean
+}
+
+export const defaultPreferences: Preferences = {
+  reducedMotion: false,
+  opaque: false,
+  backgroundVeil: 35,
+  sidebarCollapsed: false,
+}
+
+export function parsePreferences(value: unknown): Preferences | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const stored = value as Partial<Record<keyof Preferences, unknown>>
+  const backgroundVeil = typeof stored.backgroundVeil === 'number' && Number.isFinite(stored.backgroundVeil)
+    ? Math.min(80, Math.max(0, Math.round(stored.backgroundVeil)))
+    : defaultPreferences.backgroundVeil
+  return {
+    reducedMotion: stored.reducedMotion === true,
+    opaque: stored.opaque === true,
+    backgroundVeil,
+    sidebarCollapsed: stored.sidebarCollapsed === true,
+  }
+}
+
 export interface Artwork {
   url?: string
 }

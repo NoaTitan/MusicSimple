@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
-import { emptyPlayback, maxBackgroundBytes, type Playback, type PlayerAction, type Playlist, type PlaylistDetail, type Session, type Song, type TrackList } from '../shared/music'
+import { emptyPlayback, maxBackgroundBytes, type Playback, type PlayerAction, type Playlist, type PlaylistDetail, type Preferences, type Session, type Song, type TrackList } from '../shared/music'
 import type { Lyrics } from '../shared/lyrics'
 import { PageCache } from './page-cache'
 import { defaultPreferences, preferencesKey, readPreferences } from './preferences'
@@ -57,15 +57,55 @@ export const useMusic = defineStore('music', () => {
   let sessionRevision = 0
   let playbackRequest = false
   let sessionRequest = false
+  let preferencesRevision = 0
+  let preferencesSaving = false
+  let pendingPreferences: Preferences | null = null
   const queuedControls = new Map<Control['type'], { action: Control; version: number }>()
   const sendingControls = new Set<Control['type']>()
   const pages = new PageCache<TrackList | PlaylistDetail>()
   const lyricPages = new PageCache<Lyrics>()
 
-  function setPreference<K extends keyof typeof defaultPreferences>(key: K, value: typeof defaultPreferences[K]) {
-    preferences.value[key] = value
+  function cachePreferences() {
     try { localStorage.setItem(preferencesKey, JSON.stringify(preferences.value)) }
     catch { /* The running session keeps its settings when browser storage is unavailable. */ }
+  }
+
+  function queuePreferencesSave() {
+    pendingPreferences = { ...preferences.value }
+    if (preferencesSaving) return
+    preferencesSaving = true
+    void (async () => {
+      while (pendingPreferences) {
+        const next = pendingPreferences
+        pendingPreferences = null
+        try { await api<{ preferences: Preferences }>('preferences', next) }
+        catch { /* The local cache keeps the setting available for this run. */ }
+      }
+    })().finally(() => {
+      preferencesSaving = false
+      if (pendingPreferences) queuePreferencesSave()
+    })
+  }
+
+  async function loadPreferences() {
+    const version = preferencesRevision
+    try {
+      const result = await api<{ preferences: Preferences | null }>('preferences')
+      if (version !== preferencesRevision) return
+      if (result.preferences) {
+        preferences.value = result.preferences
+        cachePreferences()
+      } else {
+        queuePreferencesSave()
+      }
+    } catch { /* Keep the cached preferences when the local service is unavailable. */ }
+  }
+
+  function setPreference<K extends keyof typeof defaultPreferences>(key: K, value: typeof defaultPreferences[K]) {
+    preferencesRevision++
+    preferences.value[key] = value
+    cachePreferences()
+    queuePreferencesSave()
   }
 
   function clearLikes() {
@@ -328,7 +368,7 @@ export const useMusic = defineStore('music', () => {
 
   return {
     preferences, session, playback, pendingSong, currentSongId, playingSongId, playlists, playerError, accountError, libraryError,
-    likedIds, liked, likeError, likesRevision, playerBusy, accountBusy, authenticated, needsAuthorization, expire, setPreference,
+    likedIds, liked, likeError, likesRevision, playerBusy, accountBusy, authenticated, needsAuthorization, expire, setPreference, loadPreferences,
     readPage, loadPage, loadLyrics, loadPlaylists, loadLikes, setLiked, refreshSession, connect, disconnect, readPlayback, act, seekTo,
     background, backgroundBusy, backgroundError, loadBackground, uploadBackground, clearBackground,
   }

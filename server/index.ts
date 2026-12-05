@@ -1,9 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { maxBackgroundBytes, type PlayerAction, type PlayMode, type TrackList } from '../shared/music.ts'
+import { maxBackgroundBytes, parsePreferences, type PlayerAction, type PlayMode, type Preferences, type TrackList } from '../shared/music.ts'
 import { backgroundContentType, backgroundFile, type BackgroundImage } from './background-file.ts'
 import { CommunityMusic } from './community.ts'
 import { ServiceError } from './player.ts'
-import { settingsFile } from './settings-file.ts'
+import { mergeSettings, settingsFile, type Settings } from './settings-file.ts'
 
 export const playerHost = '127.0.0.1'
 export let playerPort = 5173
@@ -16,11 +16,25 @@ export function setPlayerPort(port: number) {
 }
 const community = new CommunityMusic()
 let liveOperation: Promise<unknown> = Promise.resolve()
+let currentSettings: Settings = { playMode: 'loop' }
+let settingsWrite: Promise<void> = Promise.resolve()
 const settingsReady = settingsFile.load().then(settings => {
+  currentSettings = settings
   community.setPlayMode(settings.playMode)
 }).catch(() => undefined)
+
+function persistSettings(patch: Partial<Settings>) {
+  const work = settingsWrite.catch(() => undefined).then(async () => {
+    const next = mergeSettings(currentSettings, patch)
+    await settingsFile.save(next)
+    currentSettings = next
+  })
+  settingsWrite = work
+  return work
+}
+
 function persistMode(mode: PlayMode) {
-  void settingsFile.save({ playMode: mode }).catch(() => undefined)
+  void persistSettings({ playMode: mode }).catch(() => undefined)
 }
 export function closeAudio() { community.close() }
 
@@ -50,6 +64,18 @@ async function readLike(req: IncomingMessage): Promise<{ id: string; liked: bool
     return { id: like.id, liked: like.liked }
   }
   throw new ServiceError(400, 'INVALID_INPUT', '喜欢请求无效')
+}
+
+export async function readPreferencesBody(req: IncomingMessage): Promise<Preferences> {
+  let value: unknown
+  try { value = JSON.parse(await readBody(req, '界面设置请求无效', 4096)) }
+  catch (error) {
+    if (error instanceof ServiceError) throw error
+    throw new ServiceError(400, 'INVALID_INPUT', '界面设置无效')
+  }
+  const preferences = parsePreferences(value)
+  if (!preferences) throw new ServiceError(400, 'INVALID_INPUT', '界面设置无效')
+  return preferences
 }
 
 class ImageResponse {
@@ -129,6 +155,13 @@ async function route(req: IncomingMessage): Promise<unknown> {
   switch (key) {
     case 'GET /api/health':
       return { app: 'cloud-music-simple' }
+    case 'GET /api/preferences':
+      return { preferences: currentSettings.preferences ?? null }
+    case 'POST /api/preferences': {
+      const preferences = await readPreferencesBody(req)
+      await persistSettings({ preferences })
+      return { preferences }
+    }
     case 'GET /api/background': {
       const image = await backgroundFile.load()
       if (!image) throw new ServiceError(404, 'NOT_FOUND', '还没有设置背景图')
