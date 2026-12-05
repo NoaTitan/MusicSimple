@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { closeAudio, playerHost, playerOrigin, serveApi, setPlayerPort } from '../server/index.ts'
 
 const contentTypes: Record<string, string> = {
@@ -20,8 +20,9 @@ const contentTypes: Record<string, string> = {
 }
 
 const root = join(app.getAppPath(), 'dist')
+const preload = join(app.getAppPath(), 'dist-electron', 'preload.cjs')
 const minWidth = 1024
-const minHeight = 768
+const minHeight = 720
 let server: Server | undefined
 let window: BrowserWindow | undefined
 
@@ -64,24 +65,58 @@ function startServer() {
   })
 }
 
+function isMainWindowEvent(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
+  return Boolean(window && event.senderFrame === event.sender.mainFrame && BrowserWindow.fromWebContents(event.sender) === window)
+}
+
+function sendWindowState() {
+  if (!window || window.webContents.isDestroyed()) return
+  window.webContents.send('window:state-changed', { maximized: window.isMaximized() })
+}
+
+function registerWindowControls() {
+  ipcMain.on('window:minimize', event => {
+    if (isMainWindowEvent(event)) window?.minimize()
+  })
+  ipcMain.on('window:toggle-maximize', event => {
+    if (!isMainWindowEvent(event) || !window) return
+    if (window.isMaximized()) window.unmaximize()
+    else window.maximize()
+  })
+  ipcMain.on('window:close', event => {
+    if (isMainWindowEvent(event)) window?.close()
+  })
+  ipcMain.handle('window:get-state', event => {
+    if (!isMainWindowEvent(event)) return { maximized: false }
+    return { maximized: window?.isMaximized() ?? false }
+  })
+}
+
 function createWindow() {
-  window = new BrowserWindow({
-    width: 1200,
-    height: 900,
+  const created = new BrowserWindow({
+    width: 1280,
+    height: 720,
     minWidth,
     minHeight,
     title: 'CloudMusic Simple',
     backgroundColor: '#f4f4f6',
-    autoHideMenuBar: true,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    titleBarStyle: 'hidden',
+    titleBarOverlay: false,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload },
   })
-  window.on('page-title-updated', event => event.preventDefault())
-  window.webContents.setWindowOpenHandler(({ url }) => {
+  window = created
+  created.removeMenu()
+  created.on('ready-to-show', sendWindowState)
+  created.on('maximize', sendWindowState)
+  created.on('unmaximize', sendWindowState)
+  created.on('restore', sendWindowState)
+  created.on('page-title-updated', event => event.preventDefault())
+  created.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)
     return { action: 'deny' }
   })
-  void window.loadURL(playerOrigin + '/')
-  window.on('closed', () => { window = undefined })
+  void created.loadURL(playerOrigin + '/')
+  created.on('closed', () => { if (window === created) window = undefined })
 }
 
 function shutdown() {
@@ -100,6 +135,7 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.cloudmusic.simple')
+    registerWindowControls()
     await startServer()
     createWindow()
   }).catch(error => {

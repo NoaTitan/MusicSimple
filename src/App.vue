@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { AudioLines, CalendarDays, ChevronDown, CircleUserRound, Heart, LibraryBig, LogIn, Menu, RefreshCw, Search, Settings2, X } from 'lucide-vue-next'
+import { CalendarDays, ChevronDown, CircleUserRound, Heart, LibraryBig, LogIn, Menu, RefreshCw, Search, Settings2, X } from 'lucide-vue-next'
+import appIcon from '../assets/icon.png'
 import CoverArt from './CoverArt.vue'
 import PlayerBar from './PlayerBar.vue'
+import TitleBar from './TitleBar.vue'
 import { useMusic } from './store'
 import { applySurfaceTones, clearSurfaceTones, loadToneImage, type ToneImage } from './background-tone'
 
 const store = useMusic()
+const isDesktop = Boolean(window.desktopWindow)
 const route = useRoute()
 const router = useRouter()
 const search = ref('')
@@ -123,11 +126,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="shell" class="app-shell" :class="{ 'opaque-ui': store.preferences.opaque, 'reduced-motion': store.preferences.reducedMotion }" :style="shellStyle">
+  <div ref="shell" class="app-shell" :class="{ 'opaque-ui': store.preferences.opaque, 'reduced-motion': store.preferences.reducedMotion, 'desktop-shell': isDesktop }" :style="shellStyle">
+    <TitleBar v-if="isDesktop" />
     <div v-if="navOpen" class="nav-scrim" @click="navOpen = false"></div>
     <aside class="sidebar glass" :class="{ 'nav-open': navOpen }">
       <RouterLink to="/daily" class="brand" aria-label="CloudMusic 首页">
-        <span class="brand-mark"><AudioLines :size="22" :stroke-width="2.35" /></span>
+        <span class="brand-mark"><img :src="appIcon" alt="" /></span>
         <span>CloudMusic<small>SIMPLE PLAYER</small></span>
       </RouterLink>
       <nav aria-label="音乐导航">
