@@ -3,7 +3,35 @@ dist/
 dist-electron/
 release/
 .local/
+.stepcode/
 playwright-report/
 test-results/
+coverage/
+
+# Local runtime data
+/data/
+/community-session.dat*
+/settings.json
+/background.png
+/background.jpg
+/background.jpeg
+/background.webp
+/background.gif
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Editor, OS, and temporary files
+.vscode/
+.idea/
+*.tmp
+*.temp
+*.swp
+*~
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+Desktop.ini
 *.log
-.env*
