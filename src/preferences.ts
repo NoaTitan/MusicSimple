@@ -1,5 +1,5 @@
 export const preferencesKey = 'cloudMusicSimple.preferences.v1'
-export const defaultPreferences = { reducedMotion: false, opaque: false, backgroundVeil: 35 }
+export const defaultPreferences = { reducedMotion: false, opaque: false, backgroundVeil: 35, sidebarCollapsed: false }
 
 function readVeil(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value)
@@ -16,6 +16,7 @@ export function readPreferences(storage: Pick<Storage, 'getItem'>) {
       reducedMotion: stored.reducedMotion === true,
       opaque: stored.opaque === true,
       backgroundVeil: readVeil(stored.backgroundVeil),
+      sidebarCollapsed: stored.sidebarCollapsed === true,
     }
   } catch { return { ...defaultPreferences } }
 }

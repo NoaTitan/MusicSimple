@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { CalendarDays, ChevronDown, CircleUserRound, Heart, LibraryBig, LogIn, Menu, RefreshCw, Search, Settings2, X } from 'lucide-vue-next'
+import { CalendarDays, ChevronDown, CircleUserRound, Heart, LibraryBig, LogIn, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Settings2, X } from 'lucide-vue-next'
 import appIcon from '../assets/icon.png'
 import CoverArt from './CoverArt.vue'
 import PlayerBar from './PlayerBar.vue'
@@ -42,6 +42,10 @@ let sessionTicker: number | undefined
 function submitSearch() {
   const keyword = search.value.trim()
   void router.push({ name: 'search', query: keyword ? { q: keyword } : {} })
+}
+
+function toggleSidebar() {
+  store.setPreference('sidebarCollapsed', !store.preferences.sidebarCollapsed)
 }
 
 async function onBackgroundFile(event: Event) {
@@ -100,7 +104,7 @@ async function applyTone() {
   else clearSurfaceTones(element)
 }
 
-watch([() => store.background, () => store.preferences.backgroundVeil, () => store.preferences.opaque], scheduleTone)
+watch([() => store.background, () => store.preferences.backgroundVeil, () => store.preferences.opaque, () => store.preferences.sidebarCollapsed], scheduleTone)
 watch(() => route.fullPath, scheduleTone)
 
 onMounted(() => {
@@ -132,27 +136,33 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="shell" class="app-shell" :class="{ 'opaque-ui': store.preferences.opaque, 'reduced-motion': store.preferences.reducedMotion, 'desktop-shell': isDesktop, 'now-playing-route': immersive }" :data-ink="immersive ? (store.preferences.opaque ? 'dark' : 'light') : undefined" :style="shellStyle">
+  <div ref="shell" class="app-shell" :class="{ 'opaque-ui': store.preferences.opaque, 'reduced-motion': store.preferences.reducedMotion, 'desktop-shell': isDesktop, 'now-playing-route': immersive, 'sidebar-collapsed': store.preferences.sidebarCollapsed }" :data-ink="immersive ? (store.preferences.opaque ? 'dark' : 'light') : undefined" :style="shellStyle">
     <TitleBar v-if="isDesktop" />
     <div v-if="navOpen && !immersive" class="nav-scrim" @click="navOpen = false"></div>
-    <aside v-if="!immersive" class="sidebar glass" :class="{ 'nav-open': navOpen }">
-      <RouterLink to="/daily" class="brand" aria-label="CloudMusic 首页">
-        <span class="brand-mark"><img :src="appIcon" alt="" /></span>
-        <span>CloudMusic<small>SIMPLE PLAYER</small></span>
-      </RouterLink>
+    <aside v-if="!immersive" id="app-sidebar" class="sidebar glass" :class="{ 'nav-open': navOpen }">
+      <div class="brand">
+        <button class="brand-toggle" type="button" :aria-label="store.preferences.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" :title="store.preferences.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" :aria-expanded="!store.preferences.sidebarCollapsed" aria-controls="app-sidebar" @click="toggleSidebar">
+          <span class="brand-mark">
+            <img class="brand-logo" :src="appIcon" alt="" />
+            <PanelLeftClose class="brand-action brand-action-collapse" :size="22" />
+            <PanelLeftOpen class="brand-action brand-action-expand" :size="22" />
+          </span>
+        </button>
+        <span class="brand-text">CloudMusic<small>SIMPLE PLAYER</small></span>
+      </div>
       <nav aria-label="音乐导航">
         <span class="nav-label">音乐</span>
-        <RouterLink class="nav-link" to="/daily"><CalendarDays :size="19" />每日推荐</RouterLink>
-        <RouterLink class="nav-link" to="/favorites"><Heart :size="19" />我喜欢的音乐</RouterLink>
+        <RouterLink class="nav-link" to="/daily" aria-label="每日推荐" title="每日推荐"><CalendarDays :size="19" /><span class="nav-text">每日推荐</span></RouterLink>
+        <RouterLink class="nav-link" to="/favorites" aria-label="我喜欢的音乐" title="我喜欢的音乐"><Heart :size="19" /><span class="nav-text">我喜欢的音乐</span></RouterLink>
 
-        <span class="nav-label playlist-label"><LibraryBig :size="14" />收藏的歌单</span>
+        <span class="nav-label playlist-label">歌单</span>
         <div class="sidebar-playlists">
-          <RouterLink v-for="item in store.playlists" :key="item.id" :to="{ name: 'playlist', params: { id: item.id } }" class="nav-link playlist-link">
-            <CoverArt :artwork="item.artwork" /><span>{{ item.title }}</span>
+          <RouterLink v-for="item in store.playlists" :key="item.id" :to="{ name: 'playlist', params: { id: item.id } }" class="nav-link playlist-link" :aria-label="item.title" :title="item.title">
+            <CoverArt :artwork="item.artwork" /><span class="nav-text">{{ item.title }}</span>
           </RouterLink>
           <template v-if="store.libraryError">
             <span class="nav-empty" role="status">{{ store.libraryError }}</span>
-            <button class="nav-link" @click="store.loadPlaylists">重试加载</button>
+            <button class="nav-link" aria-label="重试加载收藏歌单" title="重试加载" @click="store.loadPlaylists"><RefreshCw :size="19" /><span class="nav-text">重试加载</span></button>
           </template>
           <span v-else-if="!store.playlists.length" class="nav-empty">{{ store.needsAuthorization ? '登录后同步' : '暂无收藏' }}</span>
         </div>
