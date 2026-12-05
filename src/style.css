@@ -41,14 +41,15 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 img { display: block; max-width: 100%; }
 
 .app-shell {
+  --sidebar-transition-duration: .2s;
   height: 100dvh;
   overflow: hidden;
+  /* Cap the tint on wide screens and shrink each patch on smaller viewports. */
   background:
     var(--app-veil, none),
     var(--app-background, none),
-    radial-gradient(560px 460px at 0% 0%, rgba(194, 12, 12, .30) 0, rgba(194, 12, 12, 0) 72%),
-    radial-gradient(620px 520px at 100% 100%, rgba(150, 8, 8, .28) 0, rgba(150, 8, 8, 0) 72%),
-    radial-gradient(520px 420px at 0% 100%, rgba(194, 12, 12, .18) 0, rgba(194, 12, 12, 0) 70%),
+    radial-gradient(ellipse min(210px, 33vw) min(155px, 28vh) at top left, rgba(194, 12, 12, .30), transparent),
+    radial-gradient(ellipse min(220px, 33vw) min(165px, 28vh) at bottom right, rgba(150, 8, 8, .28), transparent),
     var(--page);
 }
 .desktop-shell { --titlebar-height: 36px; --titlebar-gap: 12px; }
@@ -141,7 +142,7 @@ img { display: block; max-width: 100%; }
   border-radius: var(--radius-panel);
   z-index: 4;
   overflow: hidden;
-  transition: width .2s ease, padding .2s ease;
+  transition: width var(--sidebar-transition-duration) ease, padding var(--sidebar-transition-duration) ease;
 }
 .desktop-shell .sidebar { top: calc(var(--titlebar-height) + var(--titlebar-gap)); }
 .brand { position: relative; width: 100%; min-height: 43px; display: flex; align-items: center; gap: 11px; padding: 1px 0; color: inherit; font-size: 19px; font-weight: 700; letter-spacing: 0; transition: padding .2s ease; }
@@ -153,30 +154,42 @@ img { display: block; max-width: 100%; }
 .brand-toggle:hover .brand-mark, .brand-toggle:focus-visible .brand-mark { background: var(--hover); box-shadow: none; }
 .brand-toggle:hover .brand-logo, .brand-toggle:focus-visible .brand-logo { opacity: 0; }
 .brand-toggle:hover .brand-action-collapse, .brand-toggle:focus-visible .brand-action-collapse { opacity: 1; }
-.brand-text { flex: 0 0 auto; overflow: hidden; white-space: nowrap; pointer-events: none; user-select: none; transition: opacity .12s ease; }
+.brand-text { flex: 0 0 auto; overflow: hidden; white-space: nowrap; pointer-events: none; user-select: none; }
 .brand small { display: block; color: var(--muted); font-size: 10px; font-weight: 650; letter-spacing: 1.85px; margin-top: 2px; }
 .sidebar nav { margin-top: 36px; flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; transition: margin-top .2s ease; }
 .nav-label { display: flex; align-items: center; gap: 7px; padding: 0 11px; margin-bottom: 10px; overflow: hidden; white-space: nowrap; color: var(--muted); font-size: 13px; font-weight: 620; transition: padding .2s ease; }
 .nav-link { display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 42px; padding: 7px 11px; border: 1px solid transparent; border-radius: var(--radius-control); color: var(--ink); font-size: 14px; font-weight: 560; background: transparent; transition: background .18s, color .18s, padding .2s ease; }
 .nav-link > svg { flex: none; }
-.nav-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 1; transition: opacity .12s ease; }
+.nav-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-link:hover { background: var(--hover); }
 .nav-link.router-link-active { color: var(--brand-ink, var(--brand)); background: var(--tone-active, rgba(255, 255, 255, .55)); box-shadow: inset 0 0 8px var(--tone-glow); font-weight: 600; }
 .playlist-label { margin-top: 10px; }
 .playlist-link { min-height: 42px; padding: 5px 6px; }
 .playlist-link .cover-art { width: 29px; height: 29px; border-radius: var(--radius-icon); }
 .nav-empty { padding: 8px 11px; display: block; overflow: hidden; white-space: nowrap; color: var(--muted); font-size: 13px; }
+/* Wait for the row widths to settle before revealing text so ellipses do not flicker. */
+.brand-text, .nav-text, .nav-empty {
+  transition: opacity .12s ease var(--sidebar-transition-duration), visibility 0s linear var(--sidebar-transition-duration);
+}
 .sidebar-collapsed { --sidebar-width: 76px; }
 .sidebar-collapsed .sidebar { width: 76px; }
 .sidebar-collapsed .brand { gap: 0; padding-inline: calc(17.5px - var(--sidebar-padding)); }
-.sidebar-collapsed .brand-text, .sidebar-collapsed .nav-text { opacity: 0; }
+.sidebar-collapsed :is(.brand-text, .nav-text, .nav-empty) { opacity: 0; visibility: hidden; transition: none; }
 .sidebar-collapsed .nav-label { padding-inline: calc(25px - var(--sidebar-padding)); }
-.sidebar-collapsed .nav-empty { display: none; }
 .sidebar-collapsed .nav-link { gap: 0; padding-inline: calc(27.5px - var(--sidebar-padding)); }
 .sidebar-collapsed .playlist-link { padding-inline: calc(22.5px - var(--sidebar-padding)); }
 .sidebar-collapsed .brand-toggle:hover .brand-action-collapse, .sidebar-collapsed .brand-toggle:focus-visible .brand-action-collapse { opacity: 0; }
 .sidebar-collapsed .brand-toggle:hover .brand-action-expand, .sidebar-collapsed .brand-toggle:focus-visible .brand-action-expand { opacity: 1; }
-.main-shell { position: fixed; inset: var(--edge) var(--page-padding) var(--workspace-bottom) calc(var(--edge) + var(--sidebar-width) + var(--page-padding)); display: flex; flex-direction: column; gap: var(--content-gap); max-width: 1290px; margin-inline: auto; transition: left .2s ease; }
+.main-shell {
+  --content-start: calc(var(--edge) + var(--sidebar-width) + var(--page-padding));
+  position: fixed;
+  /* Retain the centered layout's left edge and extend the content to the player's outer inset. */
+  inset: var(--edge) var(--edge) var(--workspace-bottom) max(var(--content-start), calc((100% - 1290px + var(--content-start) - var(--page-padding)) / 2));
+  display: flex;
+  flex-direction: column;
+  gap: var(--content-gap);
+  transition: left var(--sidebar-transition-duration) ease;
+}
 .desktop-shell .main-shell { top: calc(var(--titlebar-height) + var(--titlebar-gap)); }
 .topbar { position: relative; z-index: 5; display: flex; flex: none; justify-content: space-between; align-items: center; gap: 14px; }
 #main { min-height: 0; flex: 1; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; border-radius: var(--radius-panel); }
@@ -280,10 +293,13 @@ img { display: block; max-width: 100%; }
 .now-playing-route::before, .now-playing-route::after { content: ''; position: absolute; inset: 0; pointer-events: none; }
 .now-playing-route::before { z-index: 0; inset: -8%; background-image: var(--cover-image); background-size: cover; background-position: center; filter: blur(72px) saturate(1.25) brightness(.52); transform: scale(1.12); opacity: .8; }
 .now-playing-route::after { z-index: 0; background: linear-gradient(180deg, rgba(22, 13, 10, .18) 0%, rgba(22, 13, 10, .58) 100%), radial-gradient(900px 620px at 15% 20%, rgba(255, 255, 255, .08), transparent 70%); }
-.now-playing-route .main-shell { z-index: 1; top: 0; left: 0; right: 0; bottom: var(--workspace-bottom); max-width: none; }
+.now-playing-route .main-shell { z-index: 1; top: 0; left: 0; right: 0; bottom: var(--workspace-bottom); }
 .now-playing-route.desktop-shell .main-shell { top: var(--titlebar-height); }
 .now-playing-route #main { border-radius: 0; overflow: hidden; }
 .now-playing-route .titlebar-brand { visibility: hidden; }
+
+/* Cross-fade the two layouts in place, with no transform on their shared snapshot group. */
+::view-transition-group(root) { animation-name: none; animation-duration: .18s; animation-timing-function: ease-in-out; }
 
 .now-playing-page { position: relative; height: 100%; min-height: 0; overflow: hidden; color: #fff; }
 .now-playing-header { position: absolute; z-index: 2; top: 14px; left: 18px; }

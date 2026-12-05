@@ -7,7 +7,7 @@ import CoverArt from './CoverArt.vue'
 import PlayerBar from './PlayerBar.vue'
 import TitleBar from './TitleBar.vue'
 import { useMusic } from './store'
-import { applySurfaceTones, clearSurfaceTones, loadToneImage, type ToneImage } from './background-tone'
+import { accountTextSurfaces, applySurfaceTones, clearSurfaceTones, loadToneImage, type ToneImage } from './background-tone'
 
 const store = useMusic()
 const isDesktop = Boolean(window.desktopWindow)
@@ -101,30 +101,51 @@ watch(() => store.session.authorization, () => { clock.value = Date.now() })
 const glassSupported = typeof CSS !== 'undefined' && CSS.supports('backdrop-filter', 'blur(1px)') && !window.matchMedia('(prefers-reduced-transparency: reduce)').matches
 let toneImage: ToneImage | null = null
 let toneUrl = ''
+let toneRequest: Promise<ToneImage | null> | undefined
+let toneScope: 'wallpaper' | 'account' | undefined
 let toneFrame = 0
 let toneObserver: MutationObserver | undefined
 
 function scheduleTone() {
   if (toneFrame) return
-  toneFrame = requestAnimationFrame(() => { toneFrame = 0; void applyTone() })
+  toneFrame = requestAnimationFrame(() => { toneFrame = 0; applyTone() })
 }
 
-async function applyTone() {
+function applyTone() {
   const element = shell.value
   if (!element) return
-  if (immersive.value || !store.background || store.preferences.opaque || !glassSupported) {
+  const enabled = !immersive.value && !store.preferences.opaque && glassSupported
+  const url = enabled ? store.background : ''
+  if (toneUrl !== url) {
+    toneUrl = url
     toneImage = null
-    toneUrl = ''
-    clearSurfaceTones(element)
-    return
+    const request = url ? loadToneImage(url) : undefined
+    toneRequest = request
+    // A slow decode from a previous wallpaper must not overwrite the current sample.
+    void request?.then(image => {
+      if (request !== toneRequest || !image) return
+      toneImage = image
+      scheduleTone()
+    })
   }
-  if (toneUrl !== store.background) {
-    toneUrl = store.background
-    toneImage = await loadToneImage(toneUrl)
-    if (toneUrl !== store.background) return
+  // The settings labels can overlap the hero even when the default wallpaper is in use.
+  const scope = enabled ? toneImage ? 'wallpaper' : accountOpen.value ? 'account' : undefined : undefined
+  if (toneScope !== scope) {
+    if (toneScope) clearSurfaceTones(element)
+    toneScope = scope
   }
-  if (toneImage) applySurfaceTones(element, toneImage, veil.value)
-  else clearSurfaceTones(element)
+  if (scope === 'wallpaper') applySurfaceTones(element, toneImage, veil.value)
+  if (scope === 'account') applySurfaceTones(element, null, 0, accountTextSurfaces)
+}
+
+function updateScrolledBackdrop() {
+  // Only an open panel above the daily hero needs to recheck tones while scrolling.
+  if (accountOpen.value && route.name === 'daily') scheduleTone()
+}
+
+function updateResizedSidebar(event: TransitionEvent) {
+  // Sample the settled sidebar under a wallpaper before its labels finish fading in.
+  if (event.propertyName === 'width' && store.background) scheduleTone()
 }
 
 watch([() => store.background, () => store.preferences.backgroundVeil, () => store.preferences.opaque, () => store.preferences.sidebarCollapsed], scheduleTone)
@@ -147,6 +168,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   toneObserver?.disconnect()
+  toneRequest = undefined
   window.removeEventListener('resize', scheduleTone)
   cancelAnimationFrame(toneFrame)
   window.clearInterval(playbackTicker)
@@ -163,9 +185,9 @@ onBeforeUnmount(() => {
   <div ref="shell" class="app-shell" :class="{ 'opaque-ui': store.preferences.opaque, 'reduced-motion': store.preferences.reducedMotion, 'desktop-shell': isDesktop, 'now-playing-route': immersive, 'sidebar-collapsed': store.preferences.sidebarCollapsed }" :data-ink="immersive ? (store.preferences.opaque ? 'dark' : 'light') : undefined" :style="shellStyle">
     <TitleBar v-if="isDesktop" />
     <div v-if="navOpen && !immersive" class="nav-scrim" @click="navOpen = false"></div>
-    <aside v-if="!immersive" id="app-sidebar" class="sidebar glass" :class="{ 'nav-open': navOpen }">
+    <aside v-if="!immersive" id="app-sidebar" class="sidebar glass" :class="{ 'nav-open': navOpen }" @transitionend.self="updateResizedSidebar">
       <div class="brand">
-        <button class="brand-toggle" type="button" :aria-label="store.preferences.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" :title="store.preferences.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" :aria-expanded="!store.preferences.sidebarCollapsed" aria-controls="app-sidebar" @click="toggleSidebar">
+        <button class="brand-toggle" type="button" :aria-label="store.preferences.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" :aria-expanded="!store.preferences.sidebarCollapsed" aria-controls="app-sidebar" @click="toggleSidebar">
           <span class="brand-mark">
             <img class="brand-logo" :src="appIcon" alt="" />
             <PanelLeftClose class="brand-action brand-action-collapse" :size="22" />
@@ -193,7 +215,8 @@ onBeforeUnmount(() => {
       </nav>
     </aside>
 
-    <div class="main-shell">
+    <!-- Separate layout instances so route changes do not inherit the sidebar's left transition. -->
+    <div :key="immersive ? 'now-playing' : 'library'" class="main-shell">
       <header v-if="!immersive" class="topbar">
         <button class="icon-button mobile-menu" :aria-expanded="navOpen" aria-label="打开音乐导航" @click="navOpen = !navOpen"><Menu :size="22" /></button>
         <form class="search-form glass" role="search" @submit.prevent="submitSearch">
@@ -233,7 +256,7 @@ onBeforeUnmount(() => {
           <p v-if="store.backgroundError" class="account-error" role="alert">{{ store.backgroundError }}</p>
         </div>
       </header>
-      <main id="main" tabindex="0"><RouterView /></main>
+      <main id="main" tabindex="0" @scroll.passive="updateScrolledBackdrop"><RouterView /></main>
     </div>
     <PlayerBar />
   </div>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { averageColor, contrastRatio, coverMapping, inkFor, inkForCells, overWhite, relativeLuminance, toImageRect } from '../src/background-tone.ts'
+import { accountTextSurfaces, applySurfaceTones, averageColor, contrastRatio, coverMapping, inkFor, inkForCells, overWhite, relativeLuminance, toImageRect } from '../src/background-tone.ts'
 
 test('cover layout maps a shell rectangle onto the image pixels behind it', () => {
   const mapping = coverMapping(1000, 500, 500, 500)
@@ -40,4 +40,39 @@ test('a surface that spans bright and dark areas is judged by its worst cell', (
   assert.equal(inkForCells([0.1, 0.6]), 'dark')
   assert.equal(inkForCells([0.05, 0.05, 0.25]), 'light')
   assert.equal(inkForCells([]), 'dark')
+})
+
+test('account labels use the visible hero even without a custom wallpaper', () => {
+  const element = (x: number, y: number, width: number, height: number) => {
+    const getBoundingClientRect = () => ({ x, y, width, height, left: x, top: y })
+    return {
+      dataset: { ink: undefined as string | undefined },
+      ownerDocument: { createRange: () => ({ selectNodeContents() {}, getBoundingClientRect }) },
+      getBoundingClientRect,
+    }
+  }
+  let title = element(320, 100, 88, 20)
+  const setting = element(320, 220, 88, 20)
+  const panel = {
+    ownerDocument: { defaultView: { getComputedStyle: () => ({ backdropFilter: 'blur(24px)' }) } },
+    contains: (child: unknown) => child === title || child === setting,
+  }
+  const main = element(80, 90, 400, 600)
+  let hero = element(100, 150, 380, 190)
+  const shell = {
+    ...element(0, 0, 500, 720),
+    querySelector: (selector: string) => ({ '.hero': hero, '#main': main, '.account-panel': panel } as Record<string, unknown>)[selector],
+    querySelectorAll: () => [title, setting],
+  } as unknown as HTMLElement
+
+  applySurfaceTones(shell, null, 0, accountTextSurfaces)
+  assert.equal(title.dataset.ink, 'dark')
+  assert.equal(setting.dataset.ink, 'light')
+
+  // This strip would reach the title's blur radius if the hidden hero were sampled.
+  title = element(320, 65, 88, 20)
+  hero = element(100, -105, 380, 190)
+  applySurfaceTones(shell, null, 0, accountTextSurfaces)
+  assert.equal(title.dataset.ink, 'dark')
+  assert.equal(setting.dataset.ink, 'dark')
 })

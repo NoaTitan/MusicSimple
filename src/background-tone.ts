@@ -2,10 +2,11 @@ export interface Rgb { r: number; g: number; b: number }
 export interface Rect { x: number; y: number; width: number; height: number }
 export interface ToneImage { width: number; height: number; data: Uint8ClampedArray }
 
-export const toneSurfaces = '.sidebar, .topbar, .search-form, .account-button, .account-panel, .player, .queue-panel, .player-notice, #main, .track-table, .empty-state, .notice, .section-header, .page-intro, .page-symbol'
+export const accountTextSurfaces = '.account-panel :is(.account-title, .account-status, .account-error, .account-qr small, .setting > span:first-child)'
+const toneSurfaces = '.sidebar, .topbar, .search-form, .account-button, .account-panel, .player, .queue-panel, .player-notice, #main, .track-table, .empty-state, .notice, .section-header, .page-intro, .page-symbol, ' + accountTextSurfaces
 
-/** Opaque content that can sit between the wallpaper and a floating panel. */
-export const toneOccluders: { selector: string; color: Rgb }[] = [{ selector: '.hero', color: { r: 28, g: 28, b: 32 } }]
+const pageColor: Rgb = { r: 244, g: 244, b: 246 }
+const heroColor: Rgb = { r: 28, g: 28, b: 32 }
 
 /** Average white fill the glass material adds on top of whatever is behind it. */
 const glassFill = 0.08
@@ -63,8 +64,30 @@ export function relativeLuminance(color: Rgb) {
 }
 
 export function overWhite(color: Rgb, alpha: number): Rgb {
-  const a = clamp(alpha, 0, 1)
-  return { r: color.r + (255 - color.r) * a, g: color.g + (255 - color.g) * a, b: color.b + (255 - color.b) * a }
+  return mixColor(color, { r: 255, g: 255, b: 255 }, clamp(alpha, 0, 1))
+}
+
+function mixColor(base: Rgb, overlay: Rgb, alpha: number): Rgb {
+  return {
+    r: base.r + (overlay.r - base.r) * alpha,
+    g: base.g + (overlay.g - base.g) * alpha,
+    b: base.b + (overlay.b - base.b) * alpha,
+  }
+}
+
+function intersect(a: Rect, b: Rect): Rect {
+  const x = Math.max(a.x, b.x)
+  const y = Math.max(a.y, b.y)
+  const width = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x)
+  const height = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y)
+  return { x, y, width, height }
+}
+
+/** Sample the text rather than the empty space around a centered or short label. */
+function labelBounds(element: HTMLElement) {
+  const range = element.ownerDocument.createRange()
+  range.selectNodeContents(element)
+  return range.getBoundingClientRect()
 }
 
 export function contrastRatio(a: number, b: number) {
@@ -117,18 +140,22 @@ export async function loadToneImage(url: string): Promise<ToneImage | null> {
  * The backdrop is sampled cell by cell, so a panel that spans bright and dark
  * areas is judged by its worst cell instead of by an average that hides both.
  */
-export function applySurfaceTones(shell: HTMLElement, image: ToneImage, veil: number, surfaces: string = toneSurfaces) {
+export function applySurfaceTones(shell: HTMLElement, image: ToneImage | null, veil: number, surfaces: string = toneSurfaces) {
   const box = shell.getBoundingClientRect()
   if (!box.width || !box.height) return
-  const mapping = coverMapping(image.width, image.height, box.width, box.height)
-  const occluders = toneOccluders.flatMap(occluder => [...shell.querySelectorAll(occluder.selector)].map(element => ({
-    rect: element.getBoundingClientRect(),
-    color: occluder.color,
-  })))
+  const mapping = image && coverMapping(image.width, image.height, box.width, box.height)
+  const heroBounds = shell.querySelector('.hero')?.getBoundingClientRect()
+  const mainBounds = shell.querySelector('#main')?.getBoundingClientRect()
+  // A hero scrolled outside the content viewport is hidden behind the header.
+  const hero = heroBounds && mainBounds ? intersect(heroBounds, mainBounds) : undefined
+  const accountPanel = shell.querySelector('.account-panel')
+  const filter = accountPanel?.ownerDocument.defaultView?.getComputedStyle(accountPanel).backdropFilter
+  const blur = Number(filter?.match(/blur\(([\d.]+)px\)/)?.[1] ?? 0)
   for (const element of shell.querySelectorAll<HTMLElement>(surfaces)) {
-    const bounds = element.getBoundingClientRect()
+    const accountText = accountPanel !== element && accountPanel?.contains(element)
+    const bounds = accountText ? labelBounds(element) : element.getBoundingClientRect()
     if (!bounds.width || !bounds.height) continue
-    const fill = element.classList.contains('glass') ? glassFill : 0
+    const fill = accountText || element.classList.contains('glass') ? glassFill : 0
     const columns = clamp(Math.round(bounds.width / 28), 1, 14)
     const rows = clamp(Math.round(bounds.height / 28), 1, 10)
     const cellWidth = bounds.width / columns
@@ -140,10 +167,21 @@ export function applySurfaceTones(shell: HTMLElement, image: ToneImage, veil: nu
         const top = bounds.top + cellHeight * row
         const centerX = left + cellWidth / 2
         const centerY = top + cellHeight / 2
-        const covered = occluders.find(occluder => centerX >= occluder.rect.left && centerX <= occluder.rect.right && centerY >= occluder.rect.top && centerY <= occluder.rect.bottom)
-        const backdrop = covered
-          ? covered.color
-          : overWhite(averageColor(image.data, image.width, image.height, toImageRect({ x: left - box.left, y: top - box.top, width: cellWidth, height: cellHeight }, mapping, image.width, image.height)), veil)
+        let coverage = 0
+        if (hero?.width && hero.height) {
+          if (accountText) {
+            // The glass blurs adjacent regions into each label where it crosses the hero edge.
+            const sample = { x: left - blur, y: top - blur, width: cellWidth + 2 * blur, height: cellHeight + 2 * blur }
+            const overlap = intersect(sample, hero)
+            coverage = overlap.width * overlap.height / (sample.width * sample.height)
+          } else {
+            coverage = Number(centerX >= hero.x && centerX < hero.x + hero.width && centerY >= hero.y && centerY < hero.y + hero.height)
+          }
+        }
+        const wallpaper = coverage < 1 && image && mapping
+          ? overWhite(averageColor(image.data, image.width, image.height, toImageRect({ x: left - box.left, y: top - box.top, width: cellWidth, height: cellHeight }, mapping, image.width, image.height)), veil)
+          : pageColor
+        const backdrop = mixColor(wallpaper, heroColor, coverage)
         luminances.push(relativeLuminance(overWhite(backdrop, fill)))
       }
     }

@@ -4,8 +4,10 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
 import MusicPage from './MusicPage.vue'
 import NowPlayingPage from './NowPlayingPage.vue'
+import { useMusic } from './store'
 import './style.css'
 
+const pinia = createPinia()
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
@@ -18,4 +20,23 @@ const router = createRouter({
     { path: '/:pathMatch(.*)*', redirect: '/daily' },
   ],
 })
-createApp(App).use(createPinia()).use(router).mount('#app')
+
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+router.beforeResolve((to, from) => {
+  const switchesPlaybackPage = (to.name === 'now-playing') !== (from.name === 'now-playing')
+  if (!from.name || !switchesPlaybackPage || document.hidden || typeof document.startViewTransition !== 'function') return
+  if (reducedMotion.matches || useMusic(pinia).preferences.reducedMotion) return
+
+  // Let Vue Router commit the new layout after the browser captures the old one.
+  return new Promise<void>(resolve => {
+    try {
+      const transition = document.startViewTransition(resolve)
+      // A racing navigation can skip the animation and still run its update callback.
+      void transition.ready.catch(() => undefined)
+    } catch {
+      resolve()
+    }
+  })
+})
+
+createApp(App).use(pinia).use(router).mount('#app')
