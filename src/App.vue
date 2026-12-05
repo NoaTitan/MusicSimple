@@ -35,9 +35,32 @@ const clock = ref(Date.now())
 const qrSeconds = computed(() => Math.max(0, Math.ceil(((store.session.authorization?.expiresAt ?? 0) - clock.value) / 1000)))
 const qrImage = computed(() => qrSeconds.value > 0 && !store.accountBusy ? store.session.authorization?.image : undefined)
 const qrTime = computed(() => `${Math.floor(qrSeconds.value / 60)}:${String(qrSeconds.value % 60).padStart(2, '0')}`)
+const playbackVisible = ref(false)
+const advanceClock = computed(() => store.playback.playing && Boolean(store.playback.song) && !store.playback.buffering && !store.pendingSong)
 let qrTicker: number | undefined
 let playbackTicker: number | undefined
+let progressTicker: number | undefined
 let sessionTicker: number | undefined
+
+function syncVisibility() {
+  playbackVisible.value = !document.hidden
+}
+
+// mpv advances the queue in the background. Sample immediately when the UI can show it again.
+watch([playbackVisible, () => store.authenticated], ([visible, authenticated]) => {
+  window.clearInterval(playbackTicker)
+  if (!visible || !authenticated) return
+  void store.readPlayback()
+  playbackTicker = window.setInterval(() => { void store.readPlayback() }, 2200)
+})
+
+// Both playback surfaces interpolate from the same visible clock.
+watch([playbackVisible, advanceClock], ([visible, advancing]) => {
+  window.clearInterval(progressTicker)
+  if (!visible || !advancing) return
+  store.tickPlayback()
+  progressTicker = window.setInterval(store.tickPlayback, 250)
+})
 
 function submitSearch() {
   const keyword = search.value.trim()
@@ -115,10 +138,8 @@ onMounted(() => {
   window.addEventListener('resize', scheduleTone)
   scheduleTone()
   void store.refreshSession()
-  void store.readPlayback()
-  playbackTicker = window.setInterval(() => {
-    if (store.playback.playing || !document.hidden) void store.readPlayback()
-  }, 2200)
+  document.addEventListener('visibilitychange', syncVisibility)
+  syncVisibility()
   sessionTicker = window.setInterval(() => { void store.refreshSession() }, 5600)
   qrTicker = window.setInterval(() => { if (store.session.authorization) clock.value = Date.now() }, 1000)
   document.addEventListener('pointerdown', outside)
@@ -129,8 +150,10 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', scheduleTone)
   cancelAnimationFrame(toneFrame)
   window.clearInterval(playbackTicker)
+  window.clearInterval(progressTicker)
   window.clearInterval(sessionTicker)
   window.clearInterval(qrTicker)
+  document.removeEventListener('visibilitychange', syncVisibility)
   document.removeEventListener('pointerdown', outside)
   document.removeEventListener('keydown', onKey)
 })

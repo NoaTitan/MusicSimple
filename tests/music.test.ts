@@ -193,6 +193,63 @@ test('network playback follows the play mode on natural end and a mode change ke
   assert.ok(ids.slice(0, 3).includes(shuffled.song?.id ?? ''))
 })
 
+test('playback polls reuse a queue version until the queue is replaced, appended to or reset', async () => {
+  const { player, catalog, emit } = createPlayer()
+  const empty = await player.poll(null)
+  assert.deepEqual(empty.queue, [])
+  const started = await player.act({ type: 'play-all', ids: ids.slice(0, 2) }, catalog, true)
+  assert.ok('queueVersion' in started)
+  assert.notEqual(started.queueVersion, empty.queueVersion)
+  assert.deepEqual(started.queue?.map(song => song.id), ids.slice(0, 2))
+  emit({ event: 'file-loaded' })
+
+  // The next track can start with no intervening renderer poll, as in the tray.
+  emit({ event: 'end-file', reason: 'eof' })
+  await player.act({ type: 'pause' }, catalog, false)
+  const tick = await player.poll(started.queueVersion)
+  assert.equal(tick.song?.id, ids[1])
+  assert.equal(tick.queueVersion, started.queueVersion)
+  assert.equal('queue' in tick, false)
+  assert.deepEqual((await player.poll(null)).queue, started.queue)
+
+  await player.act({ type: 'enqueue', ids: [ids[2]] }, catalog, false)
+  const appended = await player.poll(tick.queueVersion)
+  assert.notEqual(appended.queueVersion, tick.queueVersion)
+  assert.deepEqual(appended.queue?.map(song => song.id), ids.slice(0, 3))
+  assert.equal('queue' in await player.poll(appended.queueVersion), false)
+
+  player.reset()
+  const cleared = await player.poll(appended.queueVersion)
+  assert.notEqual(cleared.queueVersion, appended.queueVersion)
+  assert.deepEqual(cleared.queue, [])
+})
+
+test('a queue change during an mpv sample returns the new queue with its version', async () => {
+  const catalog = new Map(songs.map(song => [song.id, song]))
+  let emit: (event: MpvEvent) => void = () => {}
+  const { promise: sampling, resolve: finishSample } = Promise.withResolvers<void>()
+  const player = new NetworkPlayer(
+    async () => ({ url: 'https://m701.music.126.net/fixture.mp3' }),
+    event => {
+      emit = event
+      return {
+        started: true,
+        async send(command) { if (command[0] === 'get_property') await sampling },
+        close() {},
+      }
+    },
+  )
+  await player.act({ type: 'play-all', ids: [ids[0]] }, catalog, false)
+  const before = await player.poll(null)
+  emit({ event: 'file-loaded' })
+  const sample = player.poll(before.queueVersion)
+  await player.act({ type: 'enqueue', ids: [ids[1]] }, catalog, false)
+  finishSample()
+  const after = await sample
+  assert.notEqual(after.queueVersion, before.queueVersion)
+  assert.deepEqual(after.queue?.map(song => song.id), ids.slice(0, 2))
+})
+
 test('shuffle plays every queued track once before reshuffling and rewinds to the previous track', async context => {
   context.mock.method(Math, 'random', () => 0.5)
   const { player, catalog } = createPlayer(4)

@@ -1,4 +1,5 @@
-import type { Playback, PlayerAction, PlayMode, Song } from '../shared/music.ts'
+import { randomUUID } from 'node:crypto'
+import type { PlaybackPoll, PlaybackSnapshot, PlayerAction, PlayMode, Song } from '../shared/music.ts'
 import { emptyPlayback } from '../shared/music.ts'
 import { Mpv, type MpvEvent } from './mpv.ts'
 import { playableTracks, PlayOrder, startIndex } from './player.ts'
@@ -15,7 +16,7 @@ export interface PlayerTransport {
 }
 
 export class NetworkPlayer {
-  private state = emptyPlayback()
+  private state: PlaybackSnapshot = { ...emptyPlayback(), queueVersion: randomUUID() }
   private source?: SoundSource
   private playbackChange = 0
   private tail: Promise<unknown> = Promise.resolve()
@@ -39,7 +40,7 @@ export class NetworkPlayer {
     this.apply({ mode })
   }
 
-  private apply(patch: Partial<Playback>) {
+  private apply(patch: Partial<PlaybackSnapshot>) {
     this.state = { ...this.state, ...patch }
   }
 
@@ -65,7 +66,7 @@ export class NetworkPlayer {
   reset() {
     ++this.playbackChange
     this.mpv.close()
-    this.state = { ...emptyPlayback(), mode: this.order.current }
+    this.state = { ...emptyPlayback(), mode: this.order.current, queueVersion: randomUUID() }
     this.order.reset(0)
     this.source = undefined
   }
@@ -87,6 +88,8 @@ export class NetworkPlayer {
     this.source = source
     this.state = {
       song: source.trial ? { ...song, availability: 'preview' } : song,
+      // Store the version with its queue so async samples cannot mix versions and data.
+      queueVersion: queue === this.state.queue ? this.state.queueVersion : randomUUID(),
       queue, index, position: 0, duration, mode: this.order.current, playing: true, buffering: true, sampledAt: Date.now(),
     }
     try {
@@ -98,7 +101,15 @@ export class NetworkPlayer {
     }
   }
 
-  async read(): Promise<Playback> {
+  /** Compare with the sampled snapshot, which may have changed while mpv was queried. */
+  async poll(queueVersion: string | null): Promise<PlaybackPoll> {
+    const snapshot = await this.read()
+    if (queueVersion !== snapshot.queueVersion) return snapshot
+    const { queue, ...status } = snapshot
+    return status
+  }
+
+  async read(): Promise<PlaybackSnapshot> {
     const current = this.state
     if (!this.mpv.started || !current.song || current.buffering) return { ...current, sampledAt: Date.now() }
     const inputs = ['time-pos', 'duration', 'pause', 'paused-for-cache']
@@ -107,7 +118,7 @@ export class NetworkPlayer {
     ))
     if (current !== this.state) return { ...this.state, sampledAt: Date.now() }
     const offset = this.source?.trial?.start ?? 0
-    const next: Playback = { ...current, buffering: waiting === true, sampledAt: Date.now() }
+    const next: PlaybackSnapshot = { ...current, buffering: waiting === true, sampledAt: Date.now() }
     if (typeof position === 'number') next.position = Math.max(0, Math.min(current.duration || Infinity, position - offset))
     if (typeof duration === 'number' && !this.source?.trial) next.duration = duration
     if (position !== undefined && typeof pause === 'boolean') next.playing = !pause
@@ -128,8 +139,10 @@ export class NetworkPlayer {
         }
         case 'enqueue': {
           const added = playableTracks(action.ids, catalog)
-          this.apply({ queue: [...this.state.queue, ...added] })
-          this.order.append(added.length)
+          if (added.length) {
+            this.apply({ queue: [...this.state.queue, ...added], queueVersion: randomUUID() })
+            this.order.append(added.length)
+          }
           break
         }
         case 'select': {

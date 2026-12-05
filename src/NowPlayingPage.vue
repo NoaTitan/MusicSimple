@@ -3,25 +3,21 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { useRouter } from 'vue-router'
 import { ChevronLeft, Music2 } from 'lucide-vue-next'
 import { activeLineIndex, type Lyrics } from '../shared/lyrics'
-import { playbackPosition } from '../shared/music'
 import { ApiError, useMusic } from './store'
 
 const store = useMusic()
 const router = useRouter()
 const displayedSong = computed(() => store.pendingSong ?? store.playback.song)
 const coverUrl = computed(() => displayedSong.value?.artwork?.url)
-const clock = ref(Date.now())
-const position = computed(() => playbackPosition(store.playback, clock.value, Boolean(store.pendingSong)))
 const lyrics = shallowRef<Lyrics>()
 const lyricLines = computed(() => lyrics.value?.lines ?? [])
 const timed = computed(() => lyrics.value?.timed ?? false)
-const activeIndex = computed(() => timed.value ? activeLineIndex(lyricLines.value, position.value * 1000) : -1)
+const activeIndex = computed(() => timed.value ? activeLineIndex(lyricLines.value, store.position * 1000) : -1)
 const loading = ref(false)
 const failure = ref('')
 const coverFailed = ref(false)
 const viewport = ref<HTMLElement>()
 let request = 0
-let timer: number | undefined
 let resumeTimer: number | undefined
 let pausedUntil = 0
 
@@ -87,12 +83,10 @@ watch(lyrics, () => {
 }, { flush: 'post' })
 
 onMounted(() => {
-  timer = window.setInterval(() => { clock.value = Date.now() }, 250)
   document.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => {
   request++
-  window.clearInterval(timer)
   window.clearTimeout(resumeTimer)
   document.removeEventListener('keydown', onKey)
 })

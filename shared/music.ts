@@ -80,6 +80,14 @@ export interface Playback {
   error?: string
 }
 
+/** Full snapshot returned by playback actions and by clients without a current queue. */
+export interface PlaybackSnapshot extends Playback {
+  queueVersion: string
+}
+
+/** A poll omits the queue when the client already holds this version. */
+export type PlaybackPoll = Omit<PlaybackSnapshot, 'queue'> & { queue?: Song[] }
+
 export type PlayerAction =
   | { type: 'play' | 'play-all'; ids: string[]; start?: string }
   | { type: 'enqueue'; ids: string[] }

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
-import { emptyPlayback, maxBackgroundBytes, type Playback, type PlayerAction, type Playlist, type PlaylistDetail, type Preferences, type Session, type Song, type TrackList } from '../shared/music'
+import { emptyPlayback, maxBackgroundBytes, playbackPosition, type Playback, type PlaybackPoll, type PlaybackSnapshot, type PlayerAction, type Playlist, type PlaylistDetail, type Preferences, type Session, type Song, type TrackList } from '../shared/music'
 import type { Lyrics } from '../shared/lyrics'
 import { PageCache } from './page-cache'
 import { defaultPreferences, preferencesKey, readPreferences } from './preferences'
@@ -33,8 +33,10 @@ type Control = Extract<PlayerAction, { type: 'seek' }>
 export const useMusic = defineStore('music', () => {
   const preferences = ref(readPreferences({ getItem: key => localStorage.getItem(key) }))
   const session = ref<Session>({ status: 'signed-out' })
-  const playback = shallowRef<Playback>(emptyPlayback())
+  const playback = shallowRef<Playback & { queueVersion?: string }>(emptyPlayback())
   const pendingSong = shallowRef<Song | null>(null)
+  const playbackClock = ref(Date.now())
+  const position = computed(() => playbackPosition(playback.value, playbackClock.value, Boolean(pendingSong.value)))
   const playlists = ref<Playlist[]>([])
   const playerError = ref('')
   const accountError = ref('')
@@ -233,16 +235,26 @@ export const useMusic = defineStore('music', () => {
     const playbackVersion = playback.value
     playbackRequest = true
     try {
-      const now = await api<Playback>('playback')
+      const endpoint = playbackVersion.queueVersion
+        ? `playback?queueVersion=${encodeURIComponent(playbackVersion.queueVersion)}`
+        : 'playback'
+      const now = await api<PlaybackPoll>(endpoint)
+      // Keep the queue and version together, and discard samples overtaken by user controls.
       if (version === revision && playbackVersion === playback.value && !playerBusy.value && !sendingControls.has('seek')) {
         if (now.error && now.error !== playbackVersion.error) playerError.value = now.error
-        playback.value = now
+        const queue = now.queueVersion && now.queueVersion === playbackVersion.queueVersion ? playbackVersion.queue : now.queue
+        if (queue) playback.value = { ...now, queue }
       }
     } catch (error) {
       if (version !== revision) return
       if (error instanceof ApiError && error.code === 'AUTH') expire()
       else playerError.value = error instanceof Error ? error.message : '无法读取播放状态'
     } finally { playbackRequest = false }
+  }
+
+  /** The visible app owns the single clock used by the timeline and lyrics. */
+  function tickPlayback() {
+    playbackClock.value = Date.now()
   }
 
   async function sendControl(action: Control) {
@@ -289,9 +301,12 @@ export const useMusic = defineStore('music', () => {
     if (pendingSong.value) queuedControls.delete('seek')
     const version = revision
     try {
-      const state = await api<Playback>('playback', action)
+      const state = await api<PlaybackSnapshot>('playback', action)
       if (version !== revision) return false
-      playback.value = state
+      // Actions still return a full queue. Keep its identity when only playback changed.
+      playback.value = state.queueVersion && state.queueVersion === playback.value.queueVersion
+        ? { ...state, queue: playback.value.queue }
+        : state
       if (state.error) playerError.value = state.error
       return true
     } catch (error) {
@@ -367,7 +382,7 @@ export const useMusic = defineStore('music', () => {
   }
 
   return {
-    preferences, session, playback, pendingSong, currentSongId, playingSongId, playlists, playerError, accountError, libraryError,
+    preferences, session, playback, pendingSong, position, tickPlayback, currentSongId, playingSongId, playlists, playerError, accountError, libraryError,
     likedIds, liked, likeError, likesRevision, playerBusy, accountBusy, authenticated, needsAuthorization, expire, setPreference, loadPreferences,
     readPage, loadPage, loadLyrics, loadPlaylists, loadLikes, setLiked, refreshSession, connect, disconnect, readPlayback, act, seekTo,
     background, backgroundBusy, backgroundError, loadBackground, uploadBackground, clearBackground,

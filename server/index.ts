@@ -181,7 +181,7 @@ async function route(req: IncomingMessage): Promise<unknown> {
     case 'POST /api/session/logout':
       return community.logout()
     case 'GET /api/playback':
-      return community.playback()
+      return community.playback(url.searchParams.get('queueVersion'))
     case 'POST /api/playback':
     case 'POST /api/playback/control': {
       const action = await readAction(req)

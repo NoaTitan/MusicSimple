@@ -357,7 +357,7 @@ export class CommunityMusic {
     return audio
   }
 
-  playback() { return this.player.read() }
+  playback(queueVersion: string | null) { return this.player.poll(queueVersion) }
   act(action: PlayerAction, snapshot: boolean) { return this.player.act(action, this.catalog, snapshot) }
   close() { this.player.reset() }
 }
